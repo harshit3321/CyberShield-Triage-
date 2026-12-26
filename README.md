@@ -17,6 +17,12 @@ Open [the local console](http://127.0.0.1:3000). **Start demo session** works wi
 
 SQLite saves accounts, tickets, drafts, and review decisions in the Git-ignored file `data/cybershield.sqlite`. The server creates the file on first run. Set `SQLITE_PATH` in `.env` to choose another location. Sign in with the same email and password after a restart to return to your workspace. An active demo session also resumes after restart with the same browser cookie. Use an email account if you want to return after sign-out or session expiration.
 
+## Public deployment
+
+The Railway configuration deploys the Node service from GitHub. In the Railway project, add public networking and attach one persistent volume at `/data` to the same service. The app uses Railway's HTTPS domain and writes SQLite to the mounted volume. Startup requires the volume and public domain, so a missing mount cannot silently become an ephemeral database. `/healthz` checks SQLite readiness. [Railway volumes](https://docs.railway.com/volumes)
+
+The public demo starts with its own database of synthetic fixtures. It does not copy local tickets, accounts, credentials, or SQLite files. Email sign-in and mock drafting do not require API keys. Set `PUBLIC_ORIGIN` to an HTTPS origin when using a different reverse proxy. Outside Railway, point `SQLITE_PATH` at an absolute file path in the mounted persistent directory.
+
 ## Google sign-in
 
 Create a Google OAuth **Web application** client and register `http://127.0.0.1:3000/auth/google/callback` as an authorized redirect URI. The origin and port must match the local console you open. For an OAuth app in testing, add your Google account as a test user. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env` and restart. [Google OpenID Connect setup](https://developers.google.com/identity/openid-connect/openid-connect)

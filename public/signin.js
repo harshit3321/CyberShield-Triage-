@@ -11,14 +11,14 @@ function emailForm(registering) {
   return `
     ${back}
     <h2 id="signin-title">${registering ? 'Create an email account' : 'Sign in with email'}</h2>
-    <p>Your account and workspace are saved on this computer.</p>
+    <p>Your account and saved tickets are available in this workspace.</p>
     <form data-route="${registering ? '/api/auth/register' : '/api/auth/login'}" class="signin-form">
       <label for="signin-email">Email address</label>
       <input id="signin-email" name="email" type="email" required maxlength="254" autocomplete="username" placeholder="you@example.com">
       <label for="signin-password">Password</label>
       <input id="signin-password" name="password" type="password" required minlength="10" maxlength="128"
         autocomplete="${registering ? 'new-password' : 'current-password'}" aria-describedby="password-help">
-      <small id="password-help">${registering ? 'Use 10 to 128 characters. Email verification is unavailable in this local demo.' : 'Use the password for your local CyberShield account.'}</small>
+      <small id="password-help">${registering ? 'Use 10 to 128 characters. This demo does not verify email ownership.' : 'Use the password for your CyberShield account.'}</small>
       <button type="submit" class="primary">${registering ? 'Create account' : 'Sign in'}</button>
     </form>
     <p class="signin-switch">${registering ? '<a href="/login/email">Already have an account? Sign in</a>' : '<a href="/register">Create a local email account</a>'}</p>

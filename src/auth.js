@@ -5,7 +5,6 @@ const derivePassword = promisify(scrypt);
 const sessionAge = 8 * 60 * 60;
 const oauthAge = 10 * 60;
 const token = () => randomBytes(32).toString('base64url');
-const cookie = (name, value, age) => name + '=' + value + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + age;
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function cookieValue(request, name) {
@@ -14,14 +13,21 @@ function cookieValue(request, name) {
     .find(part => part.startsWith(prefix))?.slice(prefix.length);
 }
 
-export function createAuth(store) {
+export function createAuth(store, secureCookies = false) {
   const transactions = new Map();
   const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
   const googleAvailable = Boolean(clientId && clientSecret);
   const dummySalt = randomBytes(16);
+  const sessionCookie = secureCookies ? '__Host-cs_session' : 'cs_session';
+  const oauthCookie = secureCookies ? '__Host-cs_google' : 'cs_google';
+  const attemptsByEmail = new Map();
   let attemptWindow = 0;
   let attempts = 0;
+
+  function cookie(name, value, age) {
+    return name + '=' + value + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + age + (secureCookies ? '; Secure' : '');
+  }
 
   function clearExpired(entries) {
     const now = Date.now();
@@ -31,19 +37,19 @@ export function createAuth(store) {
   }
 
   function current(request) {
-    return store.session(cookieValue(request, 'cs_session'));
+    return store.session(cookieValue(request, sessionCookie));
   }
 
   function beginSession(request, response, account) {
     const id = token();
-    store.replaceSession(cookieValue(request, 'cs_session'), id, account.id, Date.now() + sessionAge * 1000);
-    response.appendHeader('Set-Cookie', cookie('cs_session', id, sessionAge));
+    store.replaceSession(cookieValue(request, sessionCookie), id, account.id, Date.now() + sessionAge * 1000);
+    response.appendHeader('Set-Cookie', cookie(sessionCookie, id, sessionAge));
     return account;
   }
 
   function endSession(request, response) {
-    store.endSession(cookieValue(request, 'cs_session'));
-    response.appendHeader('Set-Cookie', cookie('cs_session', '', 0));
+    store.endSession(cookieValue(request, sessionCookie));
+    response.appendHeader('Set-Cookie', cookie(sessionCookie, '', 0));
   }
 
   async function emailAccount(data, registering) {
@@ -58,8 +64,12 @@ export function createAuth(store) {
     if (now >= attemptWindow) {
       attemptWindow = now + 60_000;
       attempts = 0;
+      attemptsByEmail.clear();
     }
-    if (++attempts > 12) return { status: 429, error: 'Too many attempts. Try again in a minute.' };
+    const emailAttempts = attemptsByEmail.get(email) ?? 0;
+    if (emailAttempts >= 12 || attempts >= 120) return { status: 429, error: 'Too many attempts. Try again in a minute.' };
+    attempts++;
+    attemptsByEmail.set(email, emailAttempts + 1);
 
     const key = 'email:' + email;
     const account = store.account(key);
@@ -86,11 +96,11 @@ export function createAuth(store) {
     const client = new OAuth2Client(clientId, clientSecret, redirectUri);
     const { codeVerifier, codeChallenge } = await client.generateCodeVerifierAsync();
     clearExpired(transactions);
-    transactions.delete(cookieValue(request, 'cs_google'));
+    transactions.delete(cookieValue(request, oauthCookie));
     const state = token();
     const nonce = token();
     transactions.set(state, { codeVerifier, nonce, redirectUri, expires: Date.now() + oauthAge * 1000 });
-    response.appendHeader('Set-Cookie', cookie('cs_google', state, oauthAge));
+    response.appendHeader('Set-Cookie', cookie(oauthCookie, state, oauthAge));
     return client.generateAuthUrl({
       scope: ['openid', 'email', 'profile'], state, nonce,
       code_challenge_method: 'S256', code_challenge: codeChallenge,
@@ -98,7 +108,7 @@ export function createAuth(store) {
   }
 
   async function finishGoogle(request, response, url) {
-    const state = cookieValue(request, 'cs_google');
+    const state = cookieValue(request, oauthCookie);
     const transaction = transactions.get(state);
     const code = url.searchParams.get('code');
     if (!state || state !== url.searchParams.get('state') ||
@@ -106,7 +116,7 @@ export function createAuth(store) {
         transaction.redirectUri !== url.origin + url.pathname) return false;
 
     transactions.delete(state);
-    response.appendHeader('Set-Cookie', cookie('cs_google', '', 0));
+    response.appendHeader('Set-Cookie', cookie(oauthCookie, '', 0));
     if (!code) return false;
     const { OAuth2Client } = await import('google-auth-library');
     const client = new OAuth2Client(clientId, clientSecret, transaction.redirectUri);

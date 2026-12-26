@@ -70,6 +70,7 @@ export function openStore(path) {
   `);
   const insertHistory = db.prepare('INSERT INTO review_history (account_id, record) VALUES (?, ?)');
   const listHistory = db.prepare('SELECT record FROM review_history WHERE account_id = ? ORDER BY sequence DESC');
+  const ready = db.prepare('SELECT 1 FROM accounts LIMIT 1');
 
   function transaction(work) {
     db.exec('BEGIN IMMEDIATE');
@@ -97,6 +98,9 @@ export function openStore(path) {
 
   return {
     close: () => db.close(),
+    checkReady() {
+      ready.get();
+    },
     account(id) {
       const row = selectAccount.get(id);
       return row && { id: row.id, profile: JSON.parse(row.profile), salt: row.salt, hash: row.password_hash };

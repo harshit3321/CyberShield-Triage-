@@ -83,8 +83,8 @@ function render() {
   const { tickets, permissions } = snapshot;
   const mock = snapshot.draftMode === 'mock';
   byId('mode-banner').innerHTML = mock
-    ? '<strong>Mock demo mode</strong><span>Drafts run locally</span>'
-    : '<strong>OpenAI enabled</strong><span>Submitted messages stay local</span>';
+    ? '<strong>Mock demo mode</strong><span>Rule-based drafting</span>'
+    : '<strong>OpenAI enabled</strong><span>For bundled sample alerts</span>';
   byId('mode-banner').hidden = false;
   byId('reviewer').textContent = snapshot.reviewer.name;
 

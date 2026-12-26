@@ -1,9 +1,10 @@
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { dirname } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createAuth } from './auth.js';
+import { deploymentConfig, parsePublicOrigin } from './deployment.js';
 import { createDraftGenerator, createMockDraft } from './draft.js';
 import { loadProjectEnv } from './env.js';
 import { createReviewPdf } from './review-pdf.js';
@@ -62,9 +63,10 @@ async function readObject(request) {
   }
 }
 
-export function createApp({ generateDraft = createDraftGenerator(), databasePath = ':memory:' } = {}) {
+export function createApp({ generateDraft = createDraftGenerator(), databasePath = ':memory:', publicOrigin } = {}) {
+  const publicUrl = parsePublicOrigin(publicOrigin);
   const store = openStore(databasePath);
-  const auth = createAuth(store);
+  const auth = createAuth(store, Boolean(publicUrl));
   const generations = new Map();
   const liveDrafts = Boolean(generateDraft);
 
@@ -74,11 +76,18 @@ export function createApp({ generateDraft = createDraftGenerator(), databasePath
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'no-referrer');
     response.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
-    if (!/^(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(host ?? '')) {
-      return reply(response, 403, { error: 'Open the demo through localhost.' });
+    if (publicUrl) response.setHeader('Strict-Transport-Security', 'max-age=31536000');
+    const acceptedHost = publicUrl ? host?.toLowerCase() === publicUrl.host : /^(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(host ?? '');
+    if (request.method === 'GET' && request.url === '/healthz' &&
+        (acceptedHost || (publicUrl && host === 'healthcheck.railway.app'))) {
+      store.checkReady();
+      return reply(response, 200, { status: 'ready' });
+    }
+    if (!acceptedHost) {
+      return reply(response, 403, { error: 'Open CyberShield through its configured address.' });
     }
 
-    const origin = 'http://' + host;
+    const origin = publicUrl?.origin ?? new URL('http://' + host).origin;
     let url;
     try {
       url = new URL(request.url, origin);
@@ -111,7 +120,7 @@ export function createApp({ generateDraft = createDraftGenerator(), databasePath
     }
     if (request.method === 'POST' &&
         (request.headers.origin !== origin || request.headers['content-type'] !== 'application/json')) {
-      return reply(response, 403, { error: 'Use the local console to make this change.' });
+      return reply(response, 403, { error: 'Use the CyberShield console to make this change.' });
     }
     if (request.method === 'POST' && authPaths.has(path)) {
       const data = await readObject(request);
@@ -239,14 +248,11 @@ export function createApp({ generateDraft = createDraftGenerator(), databasePath
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   loadProjectEnv();
-  const port = Number(process.env.PORT ?? 3000);
-  const configuredPath = process.env.SQLITE_PATH?.trim();
-  const databasePath = configuredPath
-    ? resolve(configuredPath)
-    : fileURLToPath(new URL('../data/cybershield.sqlite', import.meta.url));
-  mkdirSync(dirname(databasePath), { recursive: true });
-  const server = createApp({ databasePath });
-  server.listen(port, '127.0.0.1', () => {
-    console.log('CyberShield Triage at http://127.0.0.1:' + server.address().port);
+  const config = deploymentConfig();
+  if (!config.publicOrigin) mkdirSync(dirname(config.databasePath), { recursive: true });
+  const server = createApp(config);
+  server.listen(config.port, config.host, () => {
+    console.log('CyberShield Triage at ' + (config.publicOrigin ?? 'http://127.0.0.1:' + server.address().port));
   });
+  process.once('SIGTERM', () => server.close());
 }
