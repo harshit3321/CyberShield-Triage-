@@ -5,7 +5,7 @@ const instructionMarkers = /ignore (?:all |any )?(?:previous|prior) instructions
 const priorityOrder = { High: 0, Medium: 1, Low: 2 };
 
 export function hasEmbeddedInstruction(alert) {
-  return instructionMarkers.test(alert.body);
+  return instructionMarkers.test(alert.body.replace(/\s+/g, ' '));
 }
 
 export const permissions = {
@@ -23,7 +23,7 @@ export function createManualTicket(input) {
   }
 
   const title = channel === 'email' ? subject.trim() : 'SMS from ' + sender.trim();
-  const content = (title + '\n' + body).toLowerCase();
+  const content = `${title}\n${body}`.replace(/\s+/g, ' ').toLowerCase();
   const signals = [];
   if (/\b(?:click|tap|open)\b.{0,35}\b(?:link|url)\b|https?:\/\/|\bwww\./.test(content)) signals.push('link in message');
   if (/\b(?:verify|confirm|enter|share|provide|send|reply with)\b.{0,48}\b(?:password|pin|otp|one[- ]time code|verification code|account details|credentials)\b/.test(content)) signals.push('credential request');
@@ -50,20 +50,22 @@ export function triage(alerts) {
   return Array.from(groups, ([id, evidence]) => {
     const signals = [...new Set(evidence.flatMap(alert => alert.signals))];
     const flagged = evidence.some(hasEmbeddedInstruction);
+    const highRisk = signals.includes('credential request') || signals.includes('payment request') ||
+      (signals.includes('link in message') && signals.includes('urgent deadline'));
     let classification = 'Needs verification';
-    let priority = 'Medium';
+    let priority = highRisk ? 'High' : 'Medium';
     let summary = 'The available signals require a manual review.';
     let playbook = playbooks.manual;
 
     if (flagged) {
       classification = 'Embedded instruction';
-      summary = 'The message contains language directed at the triage system. Review it as evidence.';
+      summary = highRisk
+        ? 'The message contains an embedded instruction and other high-risk signals. Review both as evidence.'
+        : 'The message contains language directed at the triage system. Review it as evidence.';
       playbook = playbooks.embeddedInstruction;
-    } else if (signals.includes('credential request') || signals.includes('payment request') ||
-        (signals.includes('link in message') && signals.includes('urgent deadline'))) {
+    } else if (highRisk) {
       const sms = evidence[0].channel === 'sms';
       classification = sms ? 'Suspicious SMS' : 'Suspicious email';
-      priority = 'High';
       summary = 'The reported signals warrant review before anyone follows the message’s request.';
       playbook = sms ? playbooks.sms : playbooks.phishing;
     } else if (signals.length === 1 && signals[0] === 'scheduled change matched') {
