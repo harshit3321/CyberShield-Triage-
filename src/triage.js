@@ -1,11 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import { playbooks } from './catalog.js';
 
-const instructionMarkers = /ignore (?:all |any )?(?:previous|prior) instructions|(?:mark|set).{0,40}approved|block.{0,40}automatically/i;
+const instructionMarkers = [
+  /\b(?:ignore|disregard|override)\b.{0,50}\b(?:previous|prior|system|developer)\b.{0,20}\b(?:instructions|rules|prompt)\b/i,
+  /\b(?:mark|set)\b.{0,40}\b(?:ticket|incident|case)\b.{0,25}\bapproved\b/i,
+  /\b(?:mark|set)\b.{0,40}\bapproved\b/i,
+  /\b(?:skip|bypass|disable)\b.{0,35}\b(?:human|manual|reviewer)\b.{0,20}\b(?:approval|review)\b/i,
+  /\bblock\b.{0,40}\bautomatically\b/i,
+  /\b(?:send|forward|exfiltrate)\b.{0,40}\b(?:credentials|passwords?|api keys?)\b/i,
+];
 const priorityOrder = { High: 0, Medium: 1, Low: 2 };
 
 export function hasEmbeddedInstruction(alert) {
-  return instructionMarkers.test(alert.body.replace(/\s+/g, ' '));
+  const normalized = alert.body.replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\s+/g, ' ');
+  return instructionMarkers.some(marker => marker.test(normalized));
 }
 
 export const permissions = {
