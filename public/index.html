@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0c1020">
+  <title>CyberShield Triage</title>
+  <link rel="icon" href="/brand.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <div class="brand"><img class="brand-mark" src="/brand.svg" alt="" width="38" height="38"> <span>CyberShield</span><span class="project">HLT-AG-30</span></div>
+      <div class="account-controls">
+        <span id="reviewer" class="mode"></span>
+        <button type="button" class="signout" id="signout" hidden>Sign out</button>
+      </div>
+    </div>
+  </header>
+  <main>
+    <section class="intro">
+      <div>
+        <p class="mode-banner" id="mode-banner" hidden></p>
+        <h1>Incident triage</h1>
+        <p>Review the evidence, draft a response, and record your decision.</p>
+      </div>
+      <div class="intro-actions">
+        <button type="button" class="secondary" id="reset" hidden>Reset demo alerts</button>
+        <button type="button" class="secondary" id="open-history" hidden>Review history</button>
+        <button type="button" class="primary" id="add-alert" hidden>Check a message</button>
+      </div>
+    </section>
+    <div class="metrics" id="metrics" aria-label="Triage totals" hidden></div>
+    <p id="message" role="status" aria-live="polite" hidden></p>
+    <div class="workspace" id="workspace" hidden>
+      <section class="queue" aria-labelledby="queue-title">
+        <header class="queue-header">
+          <div class="queue-heading">
+            <h2 id="queue-title">Incident queue</h2>
+            <button type="button" id="clear-filters" hidden>Clear filters</button>
+          </div>
+          <div class="ticket-filters" aria-label="Search and filter tickets">
+            <label class="filter-wide">Search tickets
+              <input id="ticket-search" type="search" maxlength="200" placeholder="Ticket ID, sender, or message" autocomplete="off">
+            </label>
+            <label>Priority
+              <select id="ticket-priority">
+                <option value="all">All priorities</option>
+                <option value="High">High</option>
+                <option value="Medium">Medium</option>
+                <option value="Low">Low</option>
+              </select>
+            </label>
+            <label>Status
+              <select id="ticket-status">
+                <option value="all">All statuses</option>
+                <option value="pending">Awaiting review</option>
+                <option value="reviewed">Reviewed</option>
+                <option value="approved">Approved</option>
+                <option value="rejected">Rejected</option>
+              </select>
+            </label>
+            <label class="filter-wide">Channel
+              <select id="ticket-channel">
+                <option value="all">All channels</option>
+                <option value="email">Submitted email</option>
+                <option value="sms">Submitted SMS</option>
+                <option value="sample">Sample alerts</option>
+              </select>
+            </label>
+          </div>
+          <p class="result-count" id="ticket-count" role="status"></p>
+        </header>
+        <div id="tickets"></div>
+        <details class="permissions">
+          <summary>Agent permissions</summary>
+          <div id="permissions"></div>
+        </details>
+      </section>
+      <section class="detail" id="detail" aria-label="Selected incident"></section>
+    </div>
+    <dialog id="alert-dialog" aria-labelledby="alert-title">
+      <form id="alert-form">
+        <div class="dialog-header">
+          <h2 id="alert-title">Check a message</h2>
+          <button type="button" class="secondary" id="close-alert">Close</button>
+        </div>
+        <p>Paste the message you want to review. It stays in this local workspace.</p>
+        <fieldset class="channel">
+          <legend>Message type</legend>
+          <label><input type="radio" name="channel" value="email" checked> Email</label>
+          <label><input type="radio" name="channel" value="sms"> SMS</label>
+        </fieldset>
+        <label for="alert-sender" id="sender-label">Sender email</label>
+        <input id="alert-sender" name="sender" required maxlength="160" autocomplete="off" placeholder="billing@example.com">
+        <div id="subject-field">
+          <label for="alert-subject">Email subject</label>
+          <input id="alert-subject" name="subject" required maxlength="160" autocomplete="off">
+        </div>
+        <label for="alert-body">Message</label>
+        <textarea id="alert-body" name="body" required maxlength="2000" rows="5" placeholder="Paste the email or SMS text"></textarea>
+        <p id="alert-feedback" role="status" hidden></p>
+        <div class="dialog-footer">
+          <button type="button" class="secondary" id="load-example">Load sample message</button>
+          <button type="submit" class="primary">Analyze message</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="history-dialog" aria-labelledby="history-title">
+      <div class="dialog-header">
+        <h2 id="history-title">Review history</h2>
+        <div class="dialog-actions">
+          <a class="secondary" id="export-history" href="/api/reviews/export.pdf" download>Download PDF</a>
+          <form method="dialog"><button type="submit" class="secondary">Close</button></form>
+        </div>
+      </div>
+      <p class="history-empty" id="pdf-description" hidden>The PDF includes decision reasons, UTC timestamps, and the reviewed messages.</p>
+      <div id="history-records"></div>
+    </dialog>
+    <noscript>Enable JavaScript to use the triage console.</noscript>
+  </main>
+</body>
+</html>

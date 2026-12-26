@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0c1020">
+  <title>Sign in · CyberShield</title>
+  <link rel="icon" href="/brand.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/signin.js"></script>
+</head>
+<body class="signin-page">
+  <main class="signin-shell">
+    <section class="signin-overview" aria-labelledby="overview-title">
+      <div class="brand"><img class="brand-mark" src="/brand.svg" alt="" width="38" height="38"> <span>CyberShield</span><span class="project">HLT-AG-30</span></div>
+      <div class="signin-copy">
+        <h1 id="overview-title">A review desk for suspicious messages.</h1>
+        <p>Check email and SMS, draft a response from a trusted playbook, and sign off on the decision.</p>
+      </div>
+      <ul class="scenario-preview" aria-label="Included demo scenarios">
+        <li><span class="preview-light high"></span><span>Payroll verification email</span><span class="priority high">Suspicious</span></li>
+        <li><span class="preview-light medium"></span><span>Instruction inside an alert</span><span class="priority medium">Prompt injection</span></li>
+        <li><span class="preview-light low"></span><span>Scheduled maintenance</span><span class="priority low">Likely benign</span></li>
+      </ul>
+    </section>
+    <section class="signin-content" aria-labelledby="signin-title">
+      <div id="signin-panel">Loading sign-in options…</div>
+      <p id="signin-message" role="status" hidden></p>
+      <noscript>Enable JavaScript to sign in to the triage workspace.</noscript>
+    </section>
+  </main>
+</body>
+</html>

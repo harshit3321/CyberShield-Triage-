@@ -1,0 +1,143 @@
+import { buffer } from 'node:stream/consumers';
+import { fileURLToPath } from 'node:url';
+import { PDFDocument } from 'pdfkit';
+
+const font = name => fileURLToPath(new URL('../assets/fonts/' + name + '.otf', import.meta.url));
+const scriptRuns = /([\p{Script=Devanagari}\u0900-\u097F\u200C\u200D]+)/u;
+const palette = { ink: '#171C32', muted: '#4A5575', accent: '#454CA6', rule: '#D9DFF0', header: '#131A2E' };
+const margin = 48;
+
+function dateTime(value) {
+  return value ? value.replace('T', ' ').replace(/Z$/, ' UTC') : 'Unavailable';
+}
+
+function evidenceTranscript(reviews) {
+  return reviews.map(review => [
+    review.ticketId + ' | ' + review.title,
+    'Decision: ' + (review.decision === 'approve' ? 'Approved' : 'Rejected'),
+    'Reviewed at: ' + dateTime(review.at),
+    'Reason: ' + (review.note || 'No reason recorded.'),
+    ...(review.details?.evidence ?? []).flatMap(alert => [
+      '', alert.id + ' | ' + alert.source, 'Sender: ' + alert.sender,
+      'Subject: ' + alert.subject, 'Recorded at: ' + dateTime(alert.receivedAt), 'Message:', alert.body,
+    ]),
+  ].join('\n')).join('\n\n----------------------------------------\n\n');
+}
+
+export async function createReviewPdf(reviews) {
+  const doc = new PDFDocument({
+    size: 'A4', margins: { top: 77, right: margin, bottom: 47, left: margin },
+    autoFirstPage: false, bufferPages: true,
+    info: { Title: 'CyberShield Triage - Review history', Author: 'CyberShield Triage' },
+  });
+  doc.registerFont('Regular', font('NotoSans-Regular'));
+  doc.registerFont('Bold', font('NotoSans-Bold'));
+  doc.registerFont('Hindi', font('NotoSansDevanagari-Regular'));
+
+  function text(value, { size = 10, weight = 'Regular', color = palette.ink } = {}) {
+    doc.fontSize(size).fillColor(color);
+    for (const line of String(value).replace(/\r\n?/g, '\n').split('\n')) {
+      if (!line) {
+        doc.font(weight).moveDown(.6);
+        continue;
+      }
+      const runs = line.split(scriptRuns)
+        .map((content, index) => ({ content, fontName: index % 2 ? 'Hindi' : weight }))
+        .filter(run => run.content);
+      runs.forEach((run, index) => {
+        doc.font(run.fontName)
+          .text(run.content, { continued: index < runs.length - 1, lineGap: 2 });
+      });
+    }
+  }
+
+  function section(label) {
+    if (doc.y > doc.page.height - doc.page.margins.bottom - 58) doc.addPage();
+    doc.moveDown(.65);
+    text(label, { size: 11, weight: 'Bold', color: palette.accent });
+    doc.moveDown(.2);
+  }
+
+  try {
+    doc.addPage();
+    text('Review history', { size: 26, weight: 'Bold' });
+    text(reviews.length + (reviews.length === 1 ? ' saved decision' : ' saved decisions') +
+      '  |  Exported ' + dateTime(new Date().toISOString()), { color: palette.muted });
+    if (reviews.length) {
+      doc.file(Buffer.from(evidenceTranscript(reviews), 'utf8'), {
+        name: 'review-evidence.txt', type: 'text/plain', description: 'Original UTF-8 review reasons and message evidence',
+      });
+    } else {
+      doc.moveDown();
+      text('There are no saved review decisions in this workspace.');
+    }
+
+    for (const [index, review] of reviews.entries()) {
+      if (index > 0) doc.addPage();
+      else doc.moveDown(1.1);
+      const { details, draft } = review;
+      text(review.ticketId + '  |  ' + (review.decision === 'approve' ? 'Approved' : 'Rejected'), {
+        size: 11, weight: 'Bold', color: palette.accent,
+      });
+      text(review.title, { size: 19, weight: 'Bold' });
+      text('Reviewed at: ' + dateTime(review.at));
+      if (review.reviewer) text('Reviewer: ' + review.reviewer);
+      if (details) text('Priority: ' + details.priority + '  |  Classification: ' + details.classification);
+
+      section('Decision reason');
+      text(review.note || 'No reason recorded.');
+
+      if (draft) {
+        section('Draft rationale');
+        text('Draft mode: ' + (draft.mode === 'mock' ? 'Local mock' : 'LLM-assisted') + '  |  Draft ID: ' + draft.id);
+        for (const fact of draft.rationale) text(fact.alertId + ': ' + fact.text);
+        text('Review focus: playbook step ' + draft.focusStep);
+      }
+
+      section('Alert evidence');
+      if (!details) {
+        text('The original message was unavailable for this older review.');
+        continue;
+      }
+      text(details.summary);
+      if (details.flagged) text('Embedded instruction flagged.', { weight: 'Bold' });
+      if (details.signals.length) text('Recorded signals: ' + details.signals.join(', '));
+      for (const alert of details.evidence) {
+        section(alert.id + '  |  ' + alert.source);
+        text('Sender: ' + alert.sender);
+        text('Subject: ' + alert.subject);
+        text('Recorded at: ' + dateTime(alert.receivedAt));
+        text('Message:', { weight: 'Bold' });
+        text(alert.body);
+      }
+
+      section('Trusted playbook');
+      text(details.playbook.id + '  |  ' + details.playbook.title, { weight: 'Bold' });
+      for (const [step, instruction] of details.playbook.steps.entries()) text((step + 1) + '. ' + instruction);
+      text('Source: ' + details.playbook.source.label, { color: palette.muted });
+    }
+
+    const { count } = doc.bufferedPageRange();
+    for (let index = 0; index < count; index++) {
+      doc.switchToPage(index);
+      doc.rect(0, 0, doc.page.width, 52).fill(palette.header);
+      doc.path('M57 12 L68 16 V24 C68 31 63 36 57 39 C51 36 46 31 46 24 V16 Z')
+        .lineWidth(1.15).stroke('#B7BFFF');
+      doc.path('M47 25 H53 L56 21 L59 29 L62 25 H67').stroke('#B7BFFF');
+      doc.font('Bold').fontSize(11).fillColor('#FFFFFF').text('CyberShield Triage', 78, 19, { lineBreak: false });
+      const y = doc.page.height - 35;
+      doc.moveTo(margin, y - 5).lineTo(doc.page.width - margin, y - 5).lineWidth(.7).stroke(palette.rule);
+      doc.font('Regular').fontSize(8).fillColor(palette.muted);
+      doc.text('CyberShield Triage / Review history', margin, y, { lineBreak: false });
+      const pageLabel = 'Page ' + (index + 1) + ' of ' + count;
+      doc.text(pageLabel, doc.page.width - margin - doc.widthOfString(pageLabel), y, { lineBreak: false });
+    }
+  } catch (error) {
+    doc.destroy();
+    throw error;
+  }
+
+  const bytes = buffer(doc);
+  doc.end();
+  return bytes;
+}

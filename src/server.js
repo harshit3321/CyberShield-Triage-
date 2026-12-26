@@ -1,0 +1,252 @@
+import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createAuth } from './auth.js';
+import { createDraftGenerator, createMockDraft } from './draft.js';
+import { loadProjectEnv } from './env.js';
+import { createReviewPdf } from './review-pdf.js';
+import { openStore } from './store.js';
+import { formatTicketReport } from './ticket-report.js';
+import { createManualTicket, permissions } from './triage.js';
+
+const assets = new Map([
+  ['/', ['index.html', 'text/html']],
+  ['/app.js', ['app.js', 'text/javascript']],
+  ['/signin.js', ['signin.js', 'text/javascript']],
+  ['/styles.css', ['styles.css', 'text/css']],
+  ['/brand.svg', ['brand.svg', 'image/svg+xml']],
+].map(([path, [file, type]]) => [
+  path,
+  { type, body: readFileSync(new URL('../public/' + file, import.meta.url)) },
+]));
+const signInPage = { type: 'text/html', body: readFileSync(new URL('../public/signin.html', import.meta.url)) };
+const signInPaths = new Set(['/login', '/login/email', '/login/google', '/register']);
+const authPaths = new Set(['/api/auth/demo', '/api/auth/login', '/api/auth/register', '/api/auth/logout']);
+const statuses = new Map([['approve', 'approved'], ['reject', 'rejected']]);
+
+function reply(response, status, value) {
+  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  response.end(JSON.stringify(value));
+}
+
+function redirect(response, location) {
+  response.writeHead(303, { Location: location });
+  response.end();
+}
+
+function download(response, type, filename, body) {
+  response.writeHead(200, {
+    'Content-Type': type,
+    'Content-Disposition': 'attachment; filename="' + filename + '"',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+  });
+  response.end(body);
+}
+
+async function readObject(request) {
+  const chunks = [];
+  let size = 0;
+  try {
+    for await (const chunk of request) {
+      size += chunk.length;
+      if (size <= 16384) chunks.push(chunk);
+    }
+    if (size > 16384) return null;
+    const data = JSON.parse(Buffer.concat(chunks).toString());
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+export function createApp({ generateDraft = createDraftGenerator(), databasePath = ':memory:' } = {}) {
+  const store = openStore(databasePath);
+  const auth = createAuth(store);
+  const generations = new Map();
+  const liveDrafts = Boolean(generateDraft);
+
+  async function handle(request, response) {
+    const host = request.headers.host;
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('Referrer-Policy', 'no-referrer');
+    response.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    if (!/^(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(host ?? '')) {
+      return reply(response, 403, { error: 'Open the demo through localhost.' });
+    }
+
+    const origin = 'http://' + host;
+    let url;
+    try {
+      url = new URL(request.url, origin);
+      if (url.origin !== origin) return reply(response, 400, { error: 'Invalid request origin.' });
+    } catch {
+      return reply(response, 400, { error: 'Invalid request URL.' });
+    }
+    const path = url.pathname;
+    const account = auth.current(request);
+    const asset = signInPaths.has(path) ? signInPage : assets.get(path);
+    if (request.method === 'GET' && asset) {
+      if (path === '/' && !account) return redirect(response, '/login');
+      if (signInPaths.has(path) && account) return redirect(response, '/');
+      response.writeHead(200, { 'Content-Type': asset.type + '; charset=utf-8' });
+      return response.end(asset.body);
+    }
+
+    if (request.method === 'GET' && path === '/api/auth/options') {
+      return reply(response, 200, { googleAvailable: auth.googleAvailable, draftMode: liveDrafts ? 'live' : 'mock' });
+    }
+    if (request.method === 'GET' && (path === '/auth/google/start' || path === '/auth/google/callback')) {
+      try {
+        const location = path.endsWith('/start')
+          ? await auth.startGoogle(request, response, origin)
+          : await auth.finishGoogle(request, response, url) ? '/' : '/login/google?error=sign-in';
+        return redirect(response, location);
+      } catch {
+        return redirect(response, '/login/google?error=sign-in');
+      }
+    }
+    if (request.method === 'POST' &&
+        (request.headers.origin !== origin || request.headers['content-type'] !== 'application/json')) {
+      return reply(response, 403, { error: 'Use the local console to make this change.' });
+    }
+    if (request.method === 'POST' && authPaths.has(path)) {
+      const data = await readObject(request);
+      if (!data) return reply(response, 400, { error: 'Provide valid sign-in information.' });
+      if (path === '/api/auth/logout') {
+        auth.endSession(request, response);
+        return reply(response, 200, {});
+      }
+      if (path === '/api/auth/demo') {
+        const id = 'demo:' + randomUUID();
+        store.createAccount(id, { name: 'Demo reviewer', method: 'Demo' });
+        auth.beginSession(request, response, { id });
+        return reply(response, 200, {});
+      }
+      try {
+        const result = await auth.emailAccount(data, path === '/api/auth/register');
+        if (!result.account) return reply(response, result.status, { error: result.error });
+        auth.beginSession(request, response, result.account);
+        return reply(response, 200, {});
+      } catch {
+        return reply(response, 500, { error: 'Sign-in is temporarily unavailable.' });
+      }
+    }
+
+    const ticketPath = /^\/api\/tickets\/([a-z0-9-]+)\/(review|draft)$/.exec(path);
+    const reportPath = request.method === 'GET' && /^\/api\/tickets\/([a-z0-9-]+)\/report\.txt$/.exec(path);
+    const queueRequest = request.method === 'GET' && path === '/api/triage';
+    const reviewExport = request.method === 'GET' && path === '/api/reviews/export.pdf';
+    const ticketRequest = request.method === 'POST' && (ticketPath || path === '/api/demo/reset' || path === '/api/alerts');
+    if (!queueRequest && !reviewExport && !reportPath && !ticketRequest) {
+      return reply(response, 404, { error: 'This operation is unavailable in the demo.' });
+    }
+    if (!account) return reply(response, 401, { error: 'Sign in to open the triage workspace.' });
+    if (reviewExport) {
+      const pdf = await createReviewPdf(store.reviews(account.id, { includeEvidence: true }));
+      return download(response, 'application/pdf', 'cybershield-review-history.pdf', pdf);
+    }
+    if (reportPath) {
+      const stored = store.ticket(account.id, reportPath[1]);
+      if (!stored) return reply(response, 404, { error: 'Ticket not found.' });
+      return download(response, 'text/plain; charset=utf-8', 'cybershield-incident-' + reportPath[1] + '.txt', formatTicketReport(stored.ticket));
+    }
+    const snapshot = () => ({
+      tickets: store.tickets(account.id), reviewHistory: store.reviews(account.id),
+      permissions, llmAvailable: liveDrafts,
+      draftMode: liveDrafts ? 'live' : 'mock', reviewer: account.profile,
+    });
+
+    if (queueRequest) return reply(response, 200, snapshot());
+    const data = await readObject(request);
+    if (!data) return reply(response, 400, { error: 'Provide a valid JSON object.' });
+    if (path === '/api/demo/reset') {
+      store.resetSamples(account.id);
+      return reply(response, 200, snapshot());
+    }
+    if (path === '/api/alerts') {
+      const ticket = createManualTicket(data);
+      if (!ticket) return reply(response, 400, { error: 'Enter a sender, a message, and a subject for email.' });
+      if (!store.addCustomTicket(account.id, ticket)) return reply(response, 409, { error: 'This workspace has reached its limit of 50 submitted alerts.' });
+      return reply(response, 201, { ...snapshot(), selectedId: ticket.id });
+    }
+    const stored = store.ticket(account.id, ticketPath[1]);
+    if (!stored) return reply(response, 404, { error: 'Ticket not found.' });
+    const { ticket, revision } = stored;
+    if (ticket.status !== 'pending') return reply(response, 409, { error: 'This ticket already has a decision.' });
+
+    if (ticketPath[2] === 'draft') {
+      if (Object.keys(data).length) {
+        return reply(response, 400, { error: 'Drafts use the evidence already attached to this ticket.' });
+      }
+      if (ticket.draft) return reply(response, 200, snapshot());
+
+      const mock = ticket.custom || !liveDrafts;
+      let generation = generations.get(revision);
+      if (!generation) {
+        generation = Promise.resolve()
+          .then(() => mock ? createMockDraft(ticket) : generateDraft(ticket))
+          .then(draft => store.saveTicket(account.id, revision, {
+            ...ticket, draft: { ...draft, id: randomUUID(), mode: mock ? 'mock' : 'live' },
+          }))
+          .finally(() => generations.delete(revision));
+        generations.set(revision, generation);
+      }
+      try {
+        if (!await generation) {
+          return reply(response, 409, { error: 'The ticket changed during drafting. Refresh the console.' });
+        }
+        return reply(response, 200, snapshot());
+      } catch {
+        return reply(response, 502, { error: 'Could not generate a validated draft. Retry or review the rule-based ticket.' });
+      }
+    }
+
+    const reviewKeys = ['decision', 'note', 'draftId'];
+    if (Object.keys(data).some(key => !reviewKeys.includes(key)) ||
+        !statuses.has(data.decision) || typeof data.note !== 'string' || data.note.length > 500) {
+      return reply(response, 400, { error: 'Provide a decision and a note of up to 500 characters.' });
+    }
+    if (generations.has(revision) || (data.draftId ?? null) !== (ticket.draft?.id ?? null)) {
+      return reply(response, 409, { error: 'The draft is being generated or has changed. Refresh the console before reviewing.' });
+    }
+    ticket.status = statuses.get(data.decision);
+    ticket.review = {
+      decision: data.decision,
+      note: data.note.trim(),
+      at: new Date().toISOString(),
+      draftId: ticket.draft?.id ?? null,
+    };
+    if (!store.recordReview(account.id, revision, ticket, account.profile.name)) {
+      return reply(response, 409, { error: 'The ticket changed before review. Refresh the console.' });
+    }
+    return reply(response, 200, snapshot());
+  }
+
+  const server = createServer((request, response) => {
+    handle(request, response).catch(error => {
+      console.error('Workspace request failed.', error.code ?? error.name);
+      if (response.headersSent) response.destroy();
+      else reply(response, 500, { error: 'The local workspace could not save or load this request.' });
+    });
+  });
+  server.once('close', store.close);
+  return server;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  loadProjectEnv();
+  const port = Number(process.env.PORT ?? 3000);
+  const configuredPath = process.env.SQLITE_PATH?.trim();
+  const databasePath = configuredPath
+    ? resolve(configuredPath)
+    : fileURLToPath(new URL('../data/cybershield.sqlite', import.meta.url));
+  mkdirSync(dirname(databasePath), { recursive: true });
+  const server = createApp({ databasePath });
+  server.listen(port, '127.0.0.1', () => {
+    console.log('CyberShield Triage at http://127.0.0.1:' + server.address().port);
+  });
+}

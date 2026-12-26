@@ -1,0 +1,389 @@
+const byId = id => document.getElementById(id);
+const metrics = byId('metrics');
+const list = byId('tickets');
+const detail = byId('detail');
+const reset = byId('reset');
+const signout = byId('signout');
+const addAlert = byId('add-alert');
+const openHistory = byId('open-history');
+const alertDialog = byId('alert-dialog');
+const alertForm = byId('alert-form');
+const message = byId('message');
+const search = byId('ticket-search');
+const priority = byId('ticket-priority');
+const status = byId('ticket-status');
+const channel = byId('ticket-channel');
+const clearFilters = byId('clear-filters');
+const escape = value => String(value).replace(/[&<>"']/g, character => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+})[character]);
+const statusLabels = { pending: 'Awaiting review', approved: 'Approved', rejected: 'Rejected' };
+const dateFormat = new Intl.DateTimeFormat('en-GB', {
+  dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC',
+});
+
+let snapshot;
+let selectedId;
+
+async function request(path, options) {
+  const response = await fetch(path, options);
+  const data = await response.json();
+  if (response.status === 401) location.replace('/login');
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+
+function announce(value = '', error = false) {
+  message.textContent = value;
+  message.hidden = !value;
+  message.classList.toggle('error', error);
+}
+
+function getVisibleTickets() {
+  const terms = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return snapshot.tickets.filter(ticket => {
+    if (priority.value !== 'all' && ticket.priority !== priority.value) return false;
+    const ticketChannel = ticket.custom ? ticket.channel : 'sample';
+    if (channel.value !== 'all' && ticketChannel !== channel.value) return false;
+    if (status.value === 'reviewed' && ticket.status === 'pending') return false;
+    if (status.value !== 'reviewed' && status.value !== 'all' && ticket.status !== status.value) return false;
+    if (!terms.length) return true;
+    const text = [
+      ticket.ticketId, ticket.title, ticket.classification,
+      ...ticket.evidence.flatMap(alert => [alert.id, alert.sender, alert.subject, alert.body]),
+    ].join(' ').toLowerCase();
+    return terms.every(term => text.includes(term));
+  });
+}
+
+function renderQueue(refreshDetail = false) {
+  const visible = getVisibleTickets();
+  const previousId = selectedId;
+  const selected = visible.find(ticket => ticket.id === previousId) ?? visible[0];
+  selectedId = selected?.id;
+
+  list.innerHTML = visible.length ? visible.map(ticket => `
+    <button type="button" class="incident" data-id="${escape(ticket.id)}" aria-pressed="${ticket.id === selectedId}">
+      <span class="incident-top"><span class="ticket-code">${escape(ticket.ticketId)}</span>
+        <span class="priority ${ticket.priority.toLowerCase()}">${ticket.priority}</span></span>
+      <strong>${escape(ticket.title)}</strong>
+      <span class="incident-meta">${ticket.custom ? ticket.channel === 'email' ? 'Email' : 'SMS' : ticket.evidence.length + ' sample ' + (ticket.evidence.length === 1 ? 'alert' : 'alerts')} <span aria-hidden="true">·</span> ${statusLabels[ticket.status]}</span>
+    </button>
+  `).join('') : '<p class="empty">No tickets match your search and filters.</p>';
+  const count = `${visible.length} of ${snapshot.tickets.length} tickets`;
+  if (byId('ticket-count').textContent !== count) byId('ticket-count').textContent = count;
+  clearFilters.hidden = !search.value && [priority, status, channel].every(control => control.value === 'all');
+
+  if (refreshDetail || selectedId !== previousId) {
+    detail.innerHTML = selected ? ticketDetail(selected) : '<p class="empty">Clear or adjust the filters to see a ticket.</p>';
+  }
+}
+
+function render() {
+  const { tickets, permissions } = snapshot;
+  const mock = snapshot.draftMode === 'mock';
+  byId('mode-banner').innerHTML = mock
+    ? '<strong>Mock demo mode</strong><span>Drafts run locally</span>'
+    : '<strong>OpenAI enabled</strong><span>Submitted messages stay local</span>';
+  byId('mode-banner').hidden = false;
+  byId('reviewer').textContent = snapshot.reviewer.name;
+
+  metrics.innerHTML = [
+    ['Incident groups', tickets.length],
+    ['Awaiting review', tickets.filter(ticket => ticket.status === 'pending').length],
+    ['High priority pending', tickets.filter(ticket => ticket.status === 'pending' && ticket.priority === 'High').length],
+    ['Reviewed', tickets.filter(ticket => ticket.status !== 'pending').length],
+  ].map(([label, count]) => '<div><strong>' + count + '</strong><span>' + label + '</span></div>').join('');
+
+  renderQueue(true);
+
+  byId('permissions').innerHTML = `
+    <h3>Available to the agent</h3><ul>${permissions.allowed.map(item => '<li>' + escape(item) + '</li>').join('')}</ul>
+    <h3>Outside agent permissions</h3><ul>${permissions.unavailable.map(item => '<li>' + escape(item) + '</li>').join('')}</ul>
+  `;
+
+  metrics.hidden = false;
+  reset.hidden = false;
+  signout.hidden = false;
+  addAlert.hidden = false;
+  openHistory.hidden = false;
+  byId('workspace').hidden = false;
+}
+
+function ticketDetail(ticket) {
+  const { playbook } = ticket;
+  return `
+    <header class="detail-header">
+      <div class="detail-top"><span class="ticket-code">${escape(ticket.ticketId)} / Review ticket</span>
+        <div class="ticket-actions">
+          <span class="review-status ${ticket.status}">${statusLabels[ticket.status]}</span>
+          <a class="secondary report-link" href="/api/tickets/${escape(ticket.id)}/report.txt" download>Download report</a>
+        </div>
+      </div>
+      <h2 id="incident-title" tabindex="-1">${escape(ticket.title)}</h2>
+      <div class="classification">
+        <span class="priority ${ticket.priority.toLowerCase()}">${ticket.priority} priority</span>
+        <span>${escape(ticket.classification)}</span>
+      </div>
+      <p>${escape(ticket.summary)}</p>
+    </header>
+    <div class="detail-body">
+      <section class="section">
+        <h3>Alert evidence <span class="count">${ticket.evidence.length}</span></h3>
+        <div class="signals">${ticket.signals.map(signal => '<span>' + escape(signal) + '</span>').join('')}</div>
+        ${ticket.flagged ? '<p class="flag">Embedded instruction detected. The input cannot change ticket status or trigger an action.</p>' : ''}
+        <div class="evidence">${ticket.evidence.map(alert => `
+          <details>
+            <summary><span>${escape(alert.id)} <span class="evidence-source">${escape(alert.source)}</span></span></summary>
+            <div class="raw"><p>${escape(alert.sender)} · ${dateFormat.format(new Date(alert.receivedAt))} UTC</p>
+              <blockquote>${escape(alert.body)}</blockquote></div>
+          </details>`).join('')}</div>
+      </section>
+      ${draftSection(ticket)}
+      <section class="section playbook">
+        <h3>Response playbook</h3>
+        <div class="playbook-title"><span class="ticket-code">${escape(playbook.id)}</span> <strong>${escape(playbook.title)}</strong></div>
+        <ol>${playbook.steps.map(step => '<li>' + escape(step) + '</li>').join('')}</ol>
+        ${playbook.source.url
+          ? '<a href="' + escape(playbook.source.url) + '" target="_blank" rel="noopener noreferrer">' + escape(playbook.source.label) + '</a>'
+          : '<span class="source-label">' + escape(playbook.source.label) + '</span>'}
+      </section>
+      <section class="section review">
+        <h3>Human review</h3>
+        ${ticket.review ? `
+          <p class="decision" tabindex="-1">Decision recorded ${dateFormat.format(new Date(ticket.review.at))} UTC.</p>
+          ${ticket.review.note ? '<p class="note">' + escape(ticket.review.note) + '</p>' : ''}
+        ` : `
+          <p>Record a decision on this local ticket. Approval only updates the ticket status.</p>
+          <form id="review-form">
+            <label for="review-note">Decision reason <span>(optional)</span></label>
+            <textarea id="review-note" name="note" maxlength="500" rows="2" placeholder="Explain why you approved or rejected this ticket"></textarea>
+            <div class="actions">
+              <button type="submit" name="decision" value="approve" class="primary">Approve ticket</button>
+              <button type="submit" name="decision" value="reject" class="secondary">Reject ticket</button>
+            </div>
+          </form>
+        `}
+      </section>
+    </div>
+  `;
+}
+
+function draftSection(ticket) {
+  const { draft, playbook } = ticket;
+  const mock = ticket.custom || snapshot.draftMode === 'mock';
+  const draftLabel = draft ? draft.mode === 'mock' ? 'Mock draft' : 'LLM-assisted' : 'Ready to draft';
+  const draftContent = draft ? `
+    <p><strong>Evidence rationale</strong></p>
+    <ul>${draft.rationale.map(fact => `
+      <li><span class="ticket-code">${escape(fact.alertId)}</span> ${escape(fact.text)}</li>
+    `).join('')}</ul>
+    <p><strong>Review focus</strong> <span class="ticket-code">${escape(playbook.id)} / Step ${draft.focusStep}</span></p>
+    <p>${escape(playbook.steps[draft.focusStep - 1])}</p>
+  ` : '';
+  const draftButton = !draft && ticket.status === 'pending'
+    ? `<p>${mock ? 'This draft uses local rules and the selected trusted playbook.' : 'Generating a draft sends this ticket’s synthetic evidence to OpenAI.'}</p>
+       <button type="button" class="secondary" id="generate-draft">${mock ? 'Generate mock draft' : 'Generate LLM draft'}</button>`
+    : '';
+  return `
+    <section class="section draft" id="draft-panel">
+      <h3 id="draft-title" tabindex="-1">Ticket draft <span class="count">${draftLabel}</span></h3>
+      ${draftContent}
+      ${draftButton}
+      ${!draft && ticket.status !== 'pending' ? '<p>The reviewer used the rule-based ticket.</p>' : ''}
+      <p id="draft-feedback" role="status"></p>
+    </section>
+  `;
+}
+
+function resetFilters() {
+  search.value = '';
+  for (const control of [priority, status, channel]) control.value = 'all';
+}
+
+search.addEventListener('input', () => renderQueue());
+for (const control of [priority, status, channel]) {
+  control.addEventListener('change', () => renderQueue());
+}
+clearFilters.addEventListener('click', () => {
+  resetFilters();
+  renderQueue();
+  search.focus();
+});
+
+list.addEventListener('click', event => {
+  const button = event.target.closest('[data-id]');
+  if (!button) return;
+  selectedId = button.dataset.id;
+  announce();
+  renderQueue(true);
+  byId('incident-title').focus({ preventScroll: true });
+  if (matchMedia('(max-width: 760px)').matches) detail.scrollIntoView({ block: 'start' });
+});
+
+function setLocked(locked) {
+  for (const button of document.querySelectorAll('button')) button.disabled = locked;
+  for (const control of [search, priority, status, channel]) control.disabled = locked;
+  const note = byId('review-note');
+  if (note) note.readOnly = locked;
+}
+
+function post(path, body = {}) {
+  return request(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+openHistory.addEventListener('click', () => {
+  const rows = snapshot.reviewHistory;
+  byId('export-history').hidden = !rows.length;
+  byId('pdf-description').hidden = !rows.length;
+  byId('history-records').innerHTML = rows.length ? `
+    <ul class="history-list">${rows.map(event => `
+      <li>
+        <div><span class="ticket-code">${escape(event.ticketId)}</span>
+          <span class="review-status ${event.decision === 'approve' ? 'approved' : 'rejected'}">${event.decision === 'approve' ? 'Approved' : 'Rejected'}</span></div>
+        <strong>${escape(event.title)}</strong>
+        <p>${escape(new Date(event.at).toISOString().replace('T', ' ').replace('Z', ' UTC'))}${event.draft ? ' · ' + (event.draft.mode === 'mock' ? 'Mock draft' : 'LLM-assisted draft') : ''}</p>
+        <p class="note"><strong>Reason</strong> ${escape(event.note || 'No reason recorded.')}</p>
+      </li>`).join('')}</ul>`
+    : '<p class="history-empty">Review decisions will appear here.</p>';
+  byId('history-dialog').showModal();
+});
+
+function syncChannel() {
+  const sms = alertForm.elements.channel.value === 'sms';
+  byId('subject-field').hidden = sms;
+  byId('alert-subject').required = !sms;
+  byId('alert-subject').disabled = sms;
+  byId('sender-label').textContent = sms ? 'Sender number or name' : 'Sender email';
+  byId('alert-sender').placeholder = sms ? '+1 555 0100 or Delivery Service' : 'billing@example.com';
+}
+
+alertForm.addEventListener('change', event => {
+  if (event.target.name === 'channel') syncChannel();
+});
+byId('load-example').addEventListener('click', () => {
+  const sms = alertForm.elements.channel.value === 'sms';
+  const fields = alertForm.elements;
+  if ((fields.sender.value || fields.body.value || (!sms && fields.subject.value)) &&
+      !confirm('Replace the text you entered with a sample message?')) return;
+  fields.sender.value = sms ? 'Parcel Desk' : 'billing@accounts.invalid';
+  fields.subject.value = sms ? '' : 'Account verification reminder';
+  fields.body.value = sms
+    ? 'Urgent: click the link to confirm your delivery before your booking expires today.'
+    : 'Enter your password immediately to keep your billing account open.';
+  fields.body.focus();
+});
+addAlert.addEventListener('click', () => {
+  byId('alert-feedback').hidden = true;
+  alertDialog.showModal();
+  byId('alert-sender').focus();
+});
+byId('close-alert').addEventListener('click', () => alertDialog.close());
+
+alertForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const feedback = byId('alert-feedback');
+  feedback.hidden = true;
+  setLocked(true);
+  try {
+    snapshot = await post('/api/alerts', Object.fromEntries(new FormData(alertForm)));
+    selectedId = snapshot.selectedId;
+    resetFilters();
+    alertForm.reset();
+    syncChannel();
+    alertDialog.close();
+    render();
+    announce('Message analyzed. A review ticket is ready.');
+    byId('incident-title').focus();
+  } catch (error) {
+    feedback.textContent = error.message;
+    feedback.hidden = false;
+  } finally {
+    setLocked(false);
+    syncChannel();
+  }
+});
+
+signout.addEventListener('click', async () => {
+  setLocked(true);
+  try {
+    await post('/api/auth/logout');
+    location.replace('/login');
+  } catch (error) {
+    announce(error.message, true);
+    setLocked(false);
+  }
+});
+
+detail.addEventListener('click', async event => {
+  if (event.target.id !== 'generate-draft') return;
+  const button = event.target;
+  const feedback = byId('draft-feedback');
+  setLocked(true);
+  feedback.classList.remove('error');
+  feedback.textContent = 'Generating a draft from the alert evidence…';
+  try {
+    snapshot = await post('/api/tickets/' + selectedId + '/draft');
+    const ticket = snapshot.tickets.find(item => item.id === selectedId);
+    byId('draft-panel').outerHTML = draftSection(ticket);
+    byId('draft-title').focus({ preventScroll: true });
+  } catch (error) {
+    feedback.textContent = error.message;
+    feedback.classList.add('error');
+  } finally {
+    setLocked(false);
+    if (button.isConnected) button.focus();
+  }
+});
+
+detail.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!event.submitter) return;
+  const note = new FormData(event.target).get('note');
+  const decision = event.submitter.value;
+  const draftId = snapshot.tickets.find(ticket => ticket.id === selectedId).draft?.id ?? null;
+  setLocked(true);
+  try {
+    snapshot = await post('/api/tickets/' + selectedId + '/review', { decision, note, draftId });
+    const reviewed = snapshot.tickets.find(ticket => ticket.id === selectedId);
+    if (status.value !== 'all' && status.value !== 'reviewed' && status.value !== reviewed?.status) {
+      status.value = 'all';
+    }
+    render();
+    announce(decision === 'approve' ? 'Ticket approved.' : 'Ticket rejected.');
+    detail.querySelector('.decision')?.focus({ preventScroll: true });
+  } catch (error) {
+    announce(error.message, true);
+  } finally {
+    setLocked(false);
+  }
+});
+
+reset.addEventListener('click', async () => {
+  if (snapshot.tickets.some(ticket => !ticket.custom && (ticket.draft || ticket.review)) &&
+      !confirm('Reset the sample tickets for another demo? Previous decisions will stay in Review history.')) return;
+  setLocked(true);
+  try {
+    snapshot = await post('/api/demo/reset');
+    resetFilters();
+    selectedId = undefined;
+    render();
+    announce('Sample alerts reset.');
+  } catch (error) {
+    announce(error.message, true);
+  } finally {
+    setLocked(false);
+    reset.focus();
+  }
+});
+
+try {
+  snapshot = await request('/api/triage');
+  render();
+} catch {
+  announce('Could not load the incident queue. Refresh the page to retry.', true);
+}
