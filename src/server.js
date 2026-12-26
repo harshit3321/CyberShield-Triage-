@@ -8,6 +8,7 @@ import { deploymentConfig, parsePublicOrigin } from './deployment.js';
 import { createDraftGenerator, createMockDraft } from './draft.js';
 import { loadProjectEnv } from './env.js';
 import { createReviewPdf } from './review-pdf.js';
+import { createTicketPdf } from './ticket-pdf.js';
 import { openStore } from './store.js';
 import { formatTicketReport } from './ticket-report.js';
 import { createManualTicket, permissions } from './triage.js';
@@ -148,10 +149,11 @@ export function createApp({ generateDraft = createDraftGenerator(), databasePath
 
     const ticketPath = /^\/api\/tickets\/([a-z0-9-]+)\/(review|draft)$/.exec(path);
     const reportPath = request.method === 'GET' && /^\/api\/tickets\/([a-z0-9-]+)\/report\.txt$/.exec(path);
+    const ticketPdfPath = request.method === 'GET' && /^\/api\/tickets\/([a-z0-9-]+)\/report\.pdf$/.exec(path);
     const queueRequest = request.method === 'GET' && path === '/api/triage';
     const reviewExport = request.method === 'GET' && path === '/api/reviews/export.pdf';
     const ticketRequest = request.method === 'POST' && (ticketPath || path === '/api/demo/reset' || path === '/api/alerts');
-    if (!queueRequest && !reviewExport && !reportPath && !ticketRequest) {
+    if (!queueRequest && !reviewExport && !reportPath && !ticketPdfPath && !ticketRequest) {
       return reply(response, 404, { error: 'This operation is unavailable in the demo.' });
     }
     if (!account) return reply(response, 401, { error: 'Sign in to open the triage workspace.' });
@@ -163,6 +165,12 @@ export function createApp({ generateDraft = createDraftGenerator(), databasePath
       const stored = store.ticket(account.id, reportPath[1]);
       if (!stored) return reply(response, 404, { error: 'Ticket not found.' });
       return download(response, 'text/plain; charset=utf-8', 'cybershield-incident-' + reportPath[1] + '.txt', formatTicketReport(stored.ticket));
+    }
+    if (ticketPdfPath) {
+      const stored = store.ticket(account.id, ticketPdfPath[1]);
+      if (!stored) return reply(response, 404, { error: 'Ticket not found.' });
+      const pdf = await createTicketPdf(stored.ticket);
+      return download(response, 'application/pdf', 'cybershield-incident-' + ticketPdfPath[1] + '.pdf', pdf);
     }
     const snapshot = () => ({
       tickets: store.tickets(account.id), reviewHistory: store.reviews(account.id),

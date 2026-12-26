@@ -127,6 +127,7 @@ function ticketDetail(ticket) {
         <div class="ticket-actions">
           <span class="review-status ${ticket.status}">${statusLabels[ticket.status]}</span>
           <a class="secondary report-link" href="/api/tickets/${escape(ticket.id)}/report.txt" download>Download report</a>
+          <a class="secondary report-link" href="/api/tickets/${escape(ticket.id)}/report.pdf" download>Download PDF</a>
         </div>
       </div>
       <h2 id="incident-title" tabindex="-1">${escape(ticket.title)}</h2>

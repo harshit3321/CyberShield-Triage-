@@ -56,6 +56,30 @@ test('local accounts isolate submitted email and SMS alerts from other reviewers
   assert.match(reportText, /Draft: Local mock/);
   assert.doesNotMatch(reportText, /Enter your password immediately/);
 
+  const pdfPath = '/api/tickets/' + created[0] + '/report.pdf';
+  assert.equal((await fetch(origin + pdfPath)).status, 401);
+  assert.equal((await fetch(origin + pdfPath, { headers: { Cookie: demo } })).status, 404);
+  const pendingPdf = await fetch(origin + pdfPath, { headers: { Cookie: accountCookie } });
+  assert.equal(pendingPdf.status, 200);
+  assert.equal(pendingPdf.headers.get('content-type'), 'application/pdf');
+  assert.match(pendingPdf.headers.get('content-disposition'), /^attachment; filename="cybershield-incident-.*\.pdf"$/);
+  const pendingBytes = Buffer.from(await pendingPdf.arrayBuffer());
+  assert.equal(pendingBytes.subarray(0, 5).toString(), '%PDF-');
+  assert.ok(pendingBytes.length > 1000);
+  const smsPdf = await fetch(origin + '/api/tickets/' + created[1] + '/report.pdf',
+    { headers: { Cookie: accountCookie } });
+  assert.equal(smsPdf.status, 200);
+  assert.equal(Buffer.from(await smsPdf.arrayBuffer()).subarray(0, 5).toString(), '%PDF-');
+
+  const drafted = (await fetch(origin + '/api/triage', { headers: { Cookie: accountCookie } }).then(response => response.json()))
+    .tickets.find(ticket => ticket.id === created[0]);
+  const approval = await post('/api/tickets/' + created[0] + '/review',
+    { decision: 'approve', note: 'Verified via known channel.', draftId: drafted.draft.id }, accountCookie);
+  assert.equal(approval.status, 200);
+  const reviewedPdf = await fetch(origin + pdfPath, { headers: { Cookie: accountCookie } });
+  assert.equal(reviewedPdf.status, 200);
+  assert.equal(Buffer.from(await reviewedPdf.arrayBuffer()).subarray(0, 5).toString(), '%PDF-');
+
   const otherQueue = await fetch(origin + '/api/triage', { headers: { Cookie: demo } });
   assert.equal((await otherQueue.json()).tickets.some(ticket => ticket.custom), false);
   assert.equal((await post('/api/tickets/' + created[0] + '/draft', {}, demo)).status, 404);
