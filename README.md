@@ -2,7 +2,29 @@
 
 ![CyberShield emblem](public/brand.svg)
 
-HLT-AG-30 is a local hackathon demo of human-approved cyber incident triage. Review the three sample incidents or submit an email or SMS. Each ticket includes evidence, a trusted response playbook, and a draft the reviewer can approve or reject.
+**HLT-AG-30 | Human-approved cyber incident triage agent**
+
+## Problem description
+
+Small organisations receive suspicious emails, texts, and security alerts without a dedicated security team to assess them. Staff need to know which messages need urgent attention, what evidence supports that priority, and what safe steps they can take.
+
+## Proposed solution
+
+CyberShield groups related alerts and creates a review ticket with a priority, supporting evidence, and a recommended step from a trusted response playbook. A reviewer approves or rejects the draft and can record a reason. The workspace saves the decision and can export the review history as a PDF.
+
+## What to show judges
+
+1. Open **Start demo session** and select **Payroll account verification**. Show two reports grouped into one high-priority ticket, then generate a mock draft.
+2. Highlight **Awaiting review** before approving the ticket. Enter a reason, select **Approve ticket**, and open **Review history → Download PDF**. The PDF includes the decision, reviewer, UTC timestamp, available reason, and original alert text.
+3. Open **Support message with embedded instructions**. Expand the evidence and show that the embedded approval request leaves the ticket awaiting human review. Then open **Scheduled maintenance reminder** to show the low-priority case.
+4. Open **Check a message**, select **Email** or **SMS**, and use **Load sample message** to test a new ticket. Search or filter the queue to find the result.
+
+## Implementation
+
+- A browser dashboard supports Email/SMS intake, queue filters, evidence review, draft generation, and PDF export.
+- A Node.js API validates messages, builds tickets, and selects bundled playbooks. A review request must reference the current draft when a draft exists.
+- SQLite stores accounts, sessions, tickets, drafts, and review history. The review transaction saves both the decision and its history entry.
+- Mock mode uses deterministic rules. Optional OpenAI drafting uses bundled sample alerts. Submitted messages use rule-based drafting.
 
 ## Run the demo
 
@@ -54,9 +76,20 @@ Use search in **Incident queue** to match ticket or alert IDs, subjects, senders
 
 Use **Download report** on a ticket to save its priority, classification, evidence references, draft rationale, trusted playbook, and review decision as plain text. The report leaves out the raw message body.
 
-The app binds to loopback and isolates ticket state by reviewer account or demo session. Alert bodies are displayed as text. Only bundled playbooks supply recommendations. The review API updates the local ticket and exposes no scanning, blocking, or messaging capability.
+The local server binds to loopback by default. Each account or demo session has its own ticket workspace. The dashboard displays alert bodies as text. The agent uses bundled playbooks for recommendations, and approval updates only the review record.
 
-The phishing playbook adapts [CISA's phishing guidance](https://www.cisa.gov/sites/default/files/2024-09/Secure-Our-World-Phishing-Tip-Sheet.pdf). The other playbooks are bundled demo policy.
+## Known limitations
+
+- Rule-based triage highlights signals for review. A reviewer still needs to confirm the sender and assess the context.
+- The demo covers submitted messages and synthetic alerts. Live scanning, sender blocking, and message delivery are outside its scope.
+- Email/password accounts suit the demo and have unverified mailbox ownership. Google OAuth requires separate credentials.
+- A public deployment needs an HTTPS origin and persistent SQLite storage. The temporary judging link depends on the host computer and tunnel staying online.
+
+## AI and external contributions
+
+OpenAI Codex assisted with implementation, tests, and documentation across the frontend and backend. The phishing playbook adapts published guidance. The other playbooks use bundled demo policy. [CISA phishing guidance](https://www.cisa.gov/sites/default/files/2024-09/Secure-Our-World-Phishing-Tip-Sheet.pdf)
+
+PDFKit generates review reports. The embedded Noto fonts include their [SIL Open Font License](assets/fonts/OFL.txt).
 
 ## Verify
 
@@ -64,7 +97,7 @@ The phishing playbook adapts [CISA's phishing guidance](https://www.cisa.gov/sit
 npm test
 ```
 
-The tests cover mock drafting and approval for all three scenarios, a mocked OpenAI provider, workspace isolation, and persistence across a server process restart.
+The tests cover Email/SMS intake validation, mock drafting and approval for all three scenarios, a mocked OpenAI provider, workspace isolation, and persistence across a server process restart.
 
 The GitHub Actions workflow runs the clean-checkout tests on Node.js 22 and 24. The submission includes source, the demo fixtures, and the dependency lockfile. Runtime state lives in the ignored `data/` directory and local configuration lives in `.env`.
 
