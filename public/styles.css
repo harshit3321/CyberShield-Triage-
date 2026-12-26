@@ -147,6 +147,7 @@ summary { cursor: pointer; font-weight: 630; font-size: .85rem; }
 .raw { border-left: 2px solid #535f91; padding-left: 10px; margin: 7px 0 3px; }
 .raw p, .raw blockquote { margin: 0 0 5px; font-size: .82rem; }
 .raw p { color: var(--muted); }
+.link-destinations { margin: 0 0 8px; padding-left: 19px; font-size: .82rem; overflow-wrap: anywhere; }
 .raw blockquote, .note { white-space: pre-wrap; }
 .flag { border-left: 3px solid #edb978; padding: 8px 11px; background: #352b40; color: var(--warn); font-size: .85rem; }
 .draft {

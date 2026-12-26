@@ -15,6 +15,7 @@ import { createManualTicket, permissions } from './triage.js';
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
+  ['/link-evidence.js', ['link-evidence.js', 'text/javascript']],
   ['/signin.js', ['signin.js', 'text/javascript']],
   ['/styles.css', ['styles.css', 'text/css']],
   ['/brand.svg', ['brand.svg', 'image/svg+xml']],

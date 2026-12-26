@@ -71,6 +71,9 @@ test('a local review decision is bounded to the ticket and reset restores the fi
   const reviewPath = '/api/tickets/' + injection.id + '/review';
   assert.equal((await fetch(origin)).status, 200);
   assert.equal((await fetch(origin + '/app.js')).status, 200);
+  const linkModule = await fetch(origin + '/link-evidence.js');
+  assert.equal(linkModule.status, 200);
+  assert.match(linkModule.headers.get('content-type'), /text\/javascript/);
   assert.equal(injection.status, 'pending');
   assert.equal((await read()).llmAvailable, false);
   assert.equal((await read()).draftMode, 'mock');

@@ -1,3 +1,5 @@
+import { evidenceLinkDestinations } from './link-evidence.js';
+
 const byId = id => document.getElementById(id);
 const metrics = byId('metrics');
 const list = byId('tickets');
@@ -110,6 +112,13 @@ function render() {
   byId('workspace').hidden = false;
 }
 
+function alertLinkEvidence(alert) {
+  const hosts = evidenceLinkDestinations(alert);
+  if (!hosts.length) return '';
+
+  return `<p>Link hosts in this message</p><ul class="link-destinations">${hosts.map(host => `<li><code>${escape(host)}</code></li>`).join('')}</ul>`;
+}
+
 function ticketDetail(ticket) {
   const { playbook } = ticket;
   return `
@@ -136,6 +145,7 @@ function ticketDetail(ticket) {
           <details>
             <summary><span>${escape(alert.id)} <span class="evidence-source">${escape(alert.source)}</span></span></summary>
             <div class="raw"><p>${escape(alert.sender)} · ${dateFormat.format(new Date(alert.receivedAt))} UTC</p>
+              ${alertLinkEvidence(alert)}
               <blockquote>${escape(alert.body)}</blockquote></div>
           </details>`).join('')}</div>
       </section>

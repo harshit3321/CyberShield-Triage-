@@ -1,3 +1,5 @@
+import { evidenceLinkDestinations } from '../public/link-evidence.js';
+
 const decisionLabels = { approve: 'Approved', reject: 'Rejected' };
 
 function oneLine(value) {
@@ -17,7 +19,11 @@ export function formatTicketReport(ticket) {
     ticket.summary,
     '',
     'Evidence references',
-    ...ticket.evidence.map(alert => '- ' + alert.id + ' | ' + alert.source + ' | ' + alert.receivedAt),
+    ...ticket.evidence.flatMap(alert => {
+      const reference = '- ' + alert.id + ' | ' + alert.source + ' | ' + alert.receivedAt;
+      const hosts = evidenceLinkDestinations(alert);
+      return hosts.length ? [reference, '  Link hosts: ' + hosts.join(', ')] : [reference];
+    }),
     ...(draft ? [
       '',
       'Draft: ' + (draft.mode === 'mock' ? 'Local mock' : 'LLM-assisted'),
