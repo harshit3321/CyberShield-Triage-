@@ -1,9 +1,16 @@
+import { stripVTControlCharacters } from 'node:util';
 import { evidenceLinkDestinations } from '../public/link-evidence.js';
 
 const decisionLabels = { approve: 'Approved', reject: 'Rejected' };
 
 function oneLine(value) {
-  return value.replace(/[\r\n]+/g, ' ');
+  return stripVTControlCharacters(value).replace(/[\p{Cc}\u2028\u2029]+/gu, ' ');
+}
+
+function noteLines(value) {
+  return stripVTControlCharacters(value)
+    .split(/\r\n|[\r\n\u2028\u2029]/u)
+    .map(line => '  ' + oneLine(line));
 }
 
 export function formatTicketReport(ticket) {
@@ -33,7 +40,11 @@ export function formatTicketReport(ticket) {
     '',
     'Trusted playbook: ' + playbook.id + ' | ' + playbook.title,
     ...playbook.steps.map((step, index) => (index + 1) + '. ' + step),
-    ...(review ? ['', 'Reviewed at: ' + review.at, ...(review.note ? ['Reviewer note:', review.note] : [])] : []),
+    ...(review ? [
+      '',
+      'Reviewed at: ' + review.at,
+      ...(review.note ? ['Reviewer note:', ...noteLines(review.note)] : []),
+    ] : []),
     '',
   ].join('\r\n');
 }
