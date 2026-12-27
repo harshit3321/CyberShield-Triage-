@@ -202,6 +202,9 @@ export function createApp({ generateDraft = createDraftGenerator(), databasePath
     const { data, status } = await readObject(request);
     if (status) return rejectBody(response, status, 'Provide a valid JSON object.');
     if (path === '/api/demo/reset') {
+      if (Object.keys(data).length !== 0) {
+        return reply(response, 400, { error: 'Sample reset does not accept options.' });
+      }
       store.resetSamples(account.id);
       return reply(response, 200, snapshot());
     }

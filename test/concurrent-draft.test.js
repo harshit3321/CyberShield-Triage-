@@ -66,8 +66,10 @@ test('resetting samples invalidates an in-flight draft even when ticket IDs are 
   t.after(() => { release.resolve(); return new Promise(resolve => app.close(resolve)); });
   const origin = 'http://127.0.0.1:' + app.address().port;
   let cookie;
-  const post = path => fetch(origin + path, {
-    method: 'POST', headers: { Origin: origin, Cookie: cookie ?? '', 'Content-Type': 'application/json' }, body: '{}',
+  const post = (path, body = {}) => fetch(origin + path, {
+    method: 'POST',
+    headers: { Origin: origin, Cookie: cookie ?? '', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
   });
   cookie = (await post('/api/auth/demo')).headers.get('set-cookie').split(';')[0];
   const snapshot = await fetch(origin + '/api/triage', { headers: { Cookie: cookie } }).then(result => result.json());
@@ -75,6 +77,11 @@ test('resetting samples invalidates an in-flight draft even when ticket IDs are 
   const path = '/api/tickets/' + id + '/draft';
   const pending = post(path);
   await started.promise;
+  const refused = await post('/api/demo/reset', { scope: 'all' });
+  assert.equal(refused.status, 400);
+  assert.match((await refused.json()).error, /does not accept options/);
+  const blocked = await post('/api/tickets/' + id + '/review', { decision: 'approve', note: '' });
+  assert.equal(blocked.status, 409, 'Invalid reset left the in-flight draft attached to its ticket revision');
   const reset = await post('/api/demo/reset').then(result => result.json());
   assert.equal(reset.tickets.find(ticket => ticket.id === id).draft, null);
   const fresh = await post(path).then(result => result.json());
