@@ -27,6 +27,15 @@ test('concurrent decisions record exactly one reviewer action and keep the draft
   const generated = await post(path + '/draft', {});
   assert.equal(generated.status, 200);
   const draftId = (await generated.json()).tickets.find(item => item.id === selectedId).draft.id;
+  for (const malformed of ['', 123, { id: draftId }]) {
+    const rejected = await post(path + '/review', { decision: 'approve', note: '', draftId: malformed });
+    assert.equal(rejected.status, 400);
+    assert.match((await rejected.json()).error, /draft ID is invalid/);
+  }
+  const stale = await post(path + '/review', {
+    decision: 'approve', note: '', draftId: '00000000-0000-4000-8000-000000000001',
+  });
+  assert.equal(stale.status, 409);
   const decisions = [
     { decision: 'approve', note: 'First reviewer accepted.', draftId },
     { decision: 'reject', note: 'Second reviewer rejected.', draftId },

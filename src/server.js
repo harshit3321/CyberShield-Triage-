@@ -29,6 +29,7 @@ const signInPage = { type: 'text/html', body: readFileSync(new URL('../public/si
 const signInPaths = new Set(['/login', '/login/email', '/login/google', '/register']);
 const authPaths = new Set(['/api/auth/demo', '/api/auth/login', '/api/auth/register', '/api/auth/logout']);
 const statuses = new Map([['approve', 'approved'], ['reject', 'rejected']]);
+const draftIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const maxJsonBytes = 16_384;
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
@@ -246,6 +247,10 @@ export function createApp({ generateDraft = createDraftGenerator(), databasePath
     if (Object.keys(data).some(key => !reviewKeys.includes(key)) ||
         !statuses.has(data.decision) || typeof data.note !== 'string' || data.note.length > 500) {
       return reply(response, 400, { error: 'Provide a decision and a note of up to 500 characters.' });
+    }
+    if (data.draftId != null &&
+        (typeof data.draftId !== 'string' || !draftIdPattern.test(data.draftId))) {
+      return reply(response, 400, { error: 'The submitted draft ID is invalid.' });
     }
     if (generations.has(revision) || (data.draftId ?? null) !== (ticket.draft?.id ?? null)) {
       return reply(response, 409, { error: 'The draft is being generated or has changed. Refresh the console before reviewing.' });

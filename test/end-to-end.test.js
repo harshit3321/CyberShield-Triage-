@@ -155,7 +155,9 @@ test('an injected Email stays pending until a reviewer rejects it and records a 
   assert.equal(draft.mode, 'mock');
   assert.match(draft.rationale[0].text, /instruction directed at the triage system/);
   assert.equal((await readTicket()).status, 'pending');
-  assert.equal((await post(path + '/review', { decision: 'approve', note: '', draftId: 'stale' })).status, 409);
+  assert.equal((await post(path + '/review', {
+    decision: 'approve', note: '', draftId: '00000000-0000-4000-8000-000000000001',
+  })).status, 409);
   assert.equal((await readTicket()).status, 'pending');
 
   const reason = 'Embedded instruction was treated as untrusted evidence.';
