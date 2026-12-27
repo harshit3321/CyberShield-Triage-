@@ -59,6 +59,10 @@ Without an API key, the console runs in **Mock demo mode**. **Generate mock draf
 
 ## Demo walkthrough
 
+Before presenting, run `npm ci` and `npm run test:rehearsal` from the repo root. The report names each stage and exits with a nonzero status if a check fails. It covers mock sign-in, the three bundled alerts, human approval, the private PDF receipt, and recovery after closing and reopening the app server on the same temporary SQLite database. It uses loopback and synthetic data and removes the temporary database on completion. The rehearsal works without an OpenAI key and leaves the browser demo's workspace untouched.
+
+If a check fails, use the failing stage name and HTTP status to identify the affected step. After the command passes, open the actual judging URL in a browser and rehearse the clicks below. The command exercises the local API, so test the browser and the public link separately.
+
 | Incident | Evidence to show | Expected result |
 | --- | --- | --- |
 | Payroll account verification | Two reports share the same correlation ID and include a credential request | One high-priority ticket with the suspicious email playbook |

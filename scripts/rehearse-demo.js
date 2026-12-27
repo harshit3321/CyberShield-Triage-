@@ -27,18 +27,27 @@ async function startWorkspace(databasePath) {
 
 async function request(origin, path, { body, cookie, expected = 200 } = {}) {
   const headers = new Headers();
+  const method = body === undefined ? 'GET' : 'POST';
   if (cookie) headers.set('Cookie', cookie);
   if (body !== undefined) {
     headers.set('Origin', origin);
     headers.set('Content-Type', 'application/json');
   }
-  const response = await fetch(origin + path, {
-    headers,
-    method: body === undefined ? 'GET' : 'POST',
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(5000),
-  });
-  assert.equal(response.status, expected, path);
+  let response;
+  try {
+    response = await fetch(origin + path, {
+      headers,
+      method,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(5000),
+    });
+  } catch (error) {
+    throw new Error('Rehearsal could not complete ' + method + ' ' + path + ' within the local request window.', { cause: error });
+  }
+  if (response.status !== expected) {
+    await response.body?.cancel();
+    assert.equal(response.status, expected, method + ' ' + path + ' returned an unexpected status');
+  }
   return response;
 }
 
@@ -73,8 +82,9 @@ test('CyberShield judging rehearsal', async t => {
     assert.equal(initial.llmAvailable, false);
     assert.deepEqual(initial.reviewHistory, []);
   });
-  assert.ok(initial, 'session setup must succeed before checking samples');
+  if (!initial) return;
 
+  let draftedCases = 0;
   for (const scenario of sampleCases) {
     await t.test('triage and draft: ' + scenario.classification, async () => {
       const ticket = initial.tickets.find(item => item.classification === scenario.classification);
@@ -93,8 +103,10 @@ test('CyberShield judging rehearsal', async t => {
       assert.ok(drafted.draft.rationale.every(fact => ticket.evidence.some(alert => alert.id === fact.alertId)));
       assert.ok(ticket.playbook.steps[drafted.draft.focusStep - 1]);
       assert.deepEqual(snapshot.reviewHistory, []);
+      draftedCases++;
     });
   }
+  if (draftedCases !== sampleCases.length) return;
   await t.test('require a human decision and verify the private PDF receipt', async () => {
     const ticket = initial.tickets.find(item => item.classification === 'Suspicious email');
     const queue = await request(origin, '/api/triage', { cookie });
@@ -123,8 +135,8 @@ test('CyberShield judging rehearsal', async t => {
     savedReceipt = receipt;
   });
 
+  if (!savedReceipt) return;
   await t.test('recover the same session, decision and receipt after restarting the server', async () => {
-    assert.ok(savedReceipt, 'complete the approval and receipt check before restarting');
     await workspace.stop();
     workspace = undefined;
     workspace = await startWorkspace(databasePath);
