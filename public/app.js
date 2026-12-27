@@ -1,4 +1,5 @@
 import { evidenceLinkDestinations } from './link-evidence.js';
+import { validateAlertInput } from './intake-validation.js';
 
 const byId = id => document.getElementById(id);
 const metrics = byId('metrics');
@@ -363,17 +364,93 @@ byId('clear-history-filters').addEventListener('click', () => {
   loadHistory();
 });
 
+let alertSubmitting = false;
+
+const alertFields = {
+  sender: () => ({ input: byId('alert-sender'), error: byId('alert-sender-error') }),
+  subject: () => ({ input: byId('alert-subject'), error: byId('alert-subject-error') }),
+  body: () => ({ input: byId('alert-body'), error: byId('alert-body-error') }),
+};
+
+function setAlertFeedback(value = '', isError = false) {
+  const feedback = byId('alert-feedback');
+  feedback.textContent = value;
+  feedback.hidden = !value;
+  feedback.classList.toggle('error', isError);
+  feedback.setAttribute('role', isError ? 'alert' : 'status');
+  feedback.setAttribute('aria-live', isError ? 'assertive' : 'polite');
+}
+
+function setAlertFieldError(field, errorText = '') {
+  const { input, error } = alertFields[field]();
+  if (errorText) {
+    error.textContent = errorText;
+    error.hidden = false;
+    input.setAttribute('aria-invalid', 'true');
+    input.setAttribute('aria-describedby', error.id);
+  } else {
+    error.textContent = '';
+    error.hidden = true;
+    input.setAttribute('aria-invalid', 'false');
+    input.removeAttribute('aria-describedby');
+  }
+}
+
+function clearAlertErrors() {
+  for (const field of Object.keys(alertFields)) setAlertFieldError(field, '');
+  setAlertFeedback();
+}
+
+function readAlertInput() {
+  return {
+    channel: alertForm.elements.channel.value,
+    sender: byId('alert-sender').value,
+    subject: byId('alert-subject').value,
+    body: byId('alert-body').value,
+  };
+}
+
+function setAlertSubmitting(submitting) {
+  alertSubmitting = submitting;
+  const button = byId('submit-alert');
+  if (submitting) {
+    alertForm.setAttribute('aria-busy', 'true');
+    button.setAttribute('aria-busy', 'true');
+    button.textContent = 'Analyzing message…';
+  } else {
+    alertForm.removeAttribute('aria-busy');
+    button.removeAttribute('aria-busy');
+    button.textContent = 'Analyze message';
+  }
+  for (const radio of alertForm.querySelectorAll('input[name="channel"]')) radio.disabled = submitting;
+  byId('alert-sender').disabled = submitting;
+  byId('alert-body').disabled = submitting;
+  if (submitting) byId('alert-subject').disabled = true;
+}
+
 function syncChannel() {
   const sms = alertForm.elements.channel.value === 'sms';
   byId('subject-field').hidden = sms;
   byId('alert-subject').required = !sms;
-  byId('alert-subject').disabled = sms;
+  byId('alert-subject').disabled = alertSubmitting || sms;
   byId('sender-label').textContent = sms ? 'Sender number or name' : 'Sender email';
   byId('alert-sender').placeholder = sms ? '+1 555 0100 or Delivery Service' : 'billing@example.com';
+  if (sms) setAlertFieldError('subject', '');
+  if (byId('alert-sender').getAttribute('aria-invalid') === 'true') {
+    setAlertFieldError('sender', validateAlertInput(readAlertInput()).errors.sender ?? '');
+  }
 }
 
 alertForm.addEventListener('change', event => {
   if (event.target.name === 'channel') syncChannel();
+});
+alertForm.addEventListener('input', event => {
+  const field = event.target.name;
+  if (!alertFields[field]) return;
+  if (alertFields[field]().input.getAttribute('aria-invalid') === 'true') {
+    const { errors } = validateAlertInput(readAlertInput());
+    if (!errors[field]) setAlertFieldError(field, '');
+  }
 });
 byId('load-example').addEventListener('click', () => {
   const sms = alertForm.elements.channel.value === 'sms';
@@ -385,10 +462,11 @@ byId('load-example').addEventListener('click', () => {
   fields.body.value = sms
     ? 'Urgent: click the link to confirm your delivery before your booking expires today.'
     : 'Enter your password immediately to keep your billing account open.';
+  clearAlertErrors();
   fields.body.focus();
 });
 addAlert.addEventListener('click', () => {
-  byId('alert-feedback').hidden = true;
+  setAlertFeedback();
   alertDialog.showModal();
   byId('alert-sender').focus();
 });
@@ -396,23 +474,36 @@ byId('close-alert').addEventListener('click', () => alertDialog.close());
 
 alertForm.addEventListener('submit', async event => {
   event.preventDefault();
-  const feedback = byId('alert-feedback');
-  feedback.hidden = true;
+  if (alertSubmitting) return;
+  const result = validateAlertInput(readAlertInput());
+  for (const field of ['sender', 'subject', 'body']) {
+    setAlertFieldError(field, result.errors[field] ?? '');
+  }
+  if (!result.valid) {
+    setAlertFeedback('Fix the highlighted fields and try again.', true);
+    const firstInvalid = ['sender', 'subject', 'body'].find(field => result.errors[field]);
+    if (firstInvalid) alertFields[firstInvalid]().input.focus();
+    return;
+  }
+
+  setAlertSubmitting(true);
+  setAlertFeedback('Analyzing message…', false);
   setLocked(true);
   try {
-    snapshot = await post('/api/alerts', Object.fromEntries(new FormData(alertForm)));
+    snapshot = await post('/api/alerts', result.payload);
     selectedId = snapshot.selectedId;
     resetFilters();
     alertForm.reset();
+    clearAlertErrors();
     syncChannel();
     alertDialog.close();
     render();
     announce('Message analyzed. A review ticket is ready.');
     byId('incident-title').focus();
   } catch (error) {
-    feedback.textContent = error.message;
-    feedback.hidden = false;
+    setAlertFeedback(error.message || 'Could not analyze the message. Please try again.', true);
   } finally {
+    setAlertSubmitting(false);
     setLocked(false);
     syncChannel();
   }

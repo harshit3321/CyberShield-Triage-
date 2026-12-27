@@ -86,7 +86,7 @@
       <section class="detail" id="detail" aria-label="Selected incident"></section>
     </div>
     <dialog id="alert-dialog" aria-labelledby="alert-title">
-      <form id="alert-form">
+      <form id="alert-form" novalidate>
         <div class="dialog-header">
           <h2 id="alert-title">Check a message</h2>
           <button type="button" class="secondary" id="close-alert">Close</button>
@@ -98,17 +98,20 @@
           <label><input type="radio" name="channel" value="sms"> SMS</label>
         </fieldset>
         <label for="alert-sender" id="sender-label">Sender email</label>
-        <input id="alert-sender" name="sender" required maxlength="160" autocomplete="off" placeholder="billing@example.com">
+        <input id="alert-sender" name="sender" required maxlength="160" autocomplete="off" placeholder="billing@example.com" aria-invalid="false">
+        <p id="alert-sender-error" class="field-error" role="alert" aria-live="assertive" hidden></p>
         <div id="subject-field">
           <label for="alert-subject">Email subject</label>
-          <input id="alert-subject" name="subject" required maxlength="160" autocomplete="off">
+          <input id="alert-subject" name="subject" required maxlength="160" autocomplete="off" aria-invalid="false">
+          <p id="alert-subject-error" class="field-error" role="alert" aria-live="assertive" hidden></p>
         </div>
         <label for="alert-body">Message</label>
-        <textarea id="alert-body" name="body" required maxlength="2000" rows="5" placeholder="Paste the email or SMS text"></textarea>
-        <p id="alert-feedback" role="status" hidden></p>
+        <textarea id="alert-body" name="body" required maxlength="2000" rows="5" placeholder="Paste the email or SMS text" aria-invalid="false"></textarea>
+        <p id="alert-body-error" class="field-error" role="alert" aria-live="assertive" hidden></p>
+        <p id="alert-feedback" role="status" aria-live="polite" aria-atomic="true" hidden></p>
         <div class="dialog-footer">
           <button type="button" class="secondary" id="load-example">Load sample message</button>
-          <button type="submit" class="primary">Analyze message</button>
+          <button type="submit" class="primary" id="submit-alert">Analyze message</button>
         </div>
       </form>
     </dialog>
