@@ -29,6 +29,8 @@ const signInPage = { type: 'text/html', body: readFileSync(new URL('../public/si
 const signInPaths = new Set(['/login', '/login/email', '/login/google', '/register']);
 const authPaths = new Set(['/api/auth/demo', '/api/auth/login', '/api/auth/register', '/api/auth/logout']);
 const statuses = new Map([['approve', 'approved'], ['reject', 'rejected']]);
+const maxJsonBytes = 16_384;
+const utf8 = new TextDecoder('utf-8', { fatal: true });
 
 function reply(response, status, value) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -57,15 +59,21 @@ async function readObject(request) {
   try {
     for await (const chunk of request) {
       size += chunk.length;
-      if (size <= 16384) chunks.push(chunk);
+      if (size <= maxJsonBytes) chunks.push(chunk);
     }
-    if (size > 16384) return null;
-    const data = JSON.parse(Buffer.concat(chunks).toString());
-    if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
-    return data;
+    if (size > maxJsonBytes) return { status: 413 };
+    const data = JSON.parse(utf8.decode(Buffer.concat(chunks)));
+    if (data && typeof data === 'object' && !Array.isArray(data)) return { data };
   } catch {
-    return null;
+    // An unreadable stream or invalid UTF-8/JSON is a bad request.
   }
+  return { status: 400 };
+}
+
+function rejectBody(response, status, invalidMessage) {
+  return reply(response, status, {
+    error: status === 413 ? 'The request exceeds the 16 KB size limit.' : invalidMessage,
+  });
 }
 
 export function createApp({ generateDraft = createDraftGenerator(), databasePath = ':memory:', publicOrigin } = {}) {
@@ -128,8 +136,8 @@ export function createApp({ generateDraft = createDraftGenerator(), databasePath
       return reply(response, 403, { error: 'Use the CyberShield console to make this change.' });
     }
     if (request.method === 'POST' && authPaths.has(path)) {
-      const data = await readObject(request);
-      if (!data) return reply(response, 400, { error: 'Provide valid sign-in information.' });
+      const { data, status } = await readObject(request);
+      if (status) return rejectBody(response, status, 'Provide valid sign-in information.');
       if (path === '/api/auth/logout') {
         auth.endSession(request, response);
         return reply(response, 200, {});
@@ -190,8 +198,8 @@ export function createApp({ generateDraft = createDraftGenerator(), databasePath
     });
 
     if (queueRequest) return reply(response, 200, snapshot());
-    const data = await readObject(request);
-    if (!data) return reply(response, 400, { error: 'Provide a valid JSON object.' });
+    const { data, status } = await readObject(request);
+    if (status) return rejectBody(response, status, 'Provide a valid JSON object.');
     if (path === '/api/demo/reset') {
       store.resetSamples(account.id);
       return reply(response, 200, snapshot());

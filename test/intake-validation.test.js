@@ -29,6 +29,17 @@ test('Email and SMS intake validate at the API before creating tickets', async t
   const email = { channel: 'email', sender: 'billing@example.invalid', subject: 'Account update', body: 'Update details.' };
   const sms = { channel: 'sms', sender: 'Parcel Desk', body: 'Your parcel arrived.' };
   const initialQueue = await readQueue();
+  const submitRaw = body => fetch(origin + '/api/alerts', {
+    method: 'POST', headers: { ...jsonHeaders, Cookie: cookie }, body,
+  });
+  const malformedUtf8 = Buffer.concat([
+    Buffer.from('{"channel":"sms","sender":"Desk","body":"'),
+    Buffer.from([0xff]), Buffer.from('"}'),
+  ]);
+  assert.equal((await submitRaw(malformedUtf8)).status, 400);
+  const oversized = await submitRaw(JSON.stringify({ ...sms, body: '界'.repeat(6000) }));
+  assert.equal(oversized.status, 413);
+  assert.match((await oversized.json()).error, /size limit/);
   const invalidCases = [
     ['missing channel', { ...email, channel: undefined }],
     ['unsupported channel', { ...sms, channel: 'chat' }],
