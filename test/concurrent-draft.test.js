@@ -50,3 +50,39 @@ test('simultaneous draft requests share one generation and cannot be approved mi
   assert.equal((await retried.json()).tickets.find(ticket => ticket.id === selectedId).draft.id, drafts[0].id);
   assert.equal(generateCount, 1);
 });
+
+test('resetting samples invalidates an in-flight draft even when ticket IDs are reused', async t => {
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let calls = 0;
+  const app = createApp({ generateDraft: async ticket => {
+    if (++calls === 1) {
+      started.resolve();
+      await release.promise;
+    }
+    return createMockDraft(ticket);
+  } });
+  await new Promise(resolve => app.listen(0, '127.0.0.1', resolve));
+  t.after(() => { release.resolve(); return new Promise(resolve => app.close(resolve)); });
+  const origin = 'http://127.0.0.1:' + app.address().port;
+  let cookie;
+  const post = path => fetch(origin + path, {
+    method: 'POST', headers: { Origin: origin, Cookie: cookie ?? '', 'Content-Type': 'application/json' }, body: '{}',
+  });
+  cookie = (await post('/api/auth/demo')).headers.get('set-cookie').split(';')[0];
+  const snapshot = await fetch(origin + '/api/triage', { headers: { Cookie: cookie } }).then(result => result.json());
+  const id = snapshot.tickets[0].id;
+  const path = '/api/tickets/' + id + '/draft';
+  const pending = post(path);
+  await started.promise;
+  const reset = await post('/api/demo/reset').then(result => result.json());
+  assert.equal(reset.tickets.find(ticket => ticket.id === id).draft, null);
+  const fresh = await post(path).then(result => result.json());
+  const freshId = fresh.tickets.find(ticket => ticket.id === id).draft.id;
+  release.resolve();
+  assert.equal((await pending).status, 409);
+  const latest = await fetch(origin + '/api/triage', { headers: { Cookie: cookie } }).then(result => result.json());
+  assert.equal(latest.tickets.find(ticket => ticket.id === id).draft.id, freshId);
+  assert.equal(latest.tickets.find(ticket => ticket.id === id).status, 'pending');
+  assert.deepEqual(latest.reviewHistory, []);
+});
