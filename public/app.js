@@ -17,6 +17,7 @@ const status = byId('ticket-status');
 const channel = byId('ticket-channel');
 const clearFilters = byId('clear-filters');
 const refreshQueue = byId('refresh-queue');
+const nextPending = byId('next-pending');
 const escape = value => String(value).replace(/[&<>"']/g, character => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[character]);
@@ -63,11 +64,18 @@ function getVisibleTickets() {
   });
 }
 
+function nextPendingTicket(visible) {
+  const index = visible.findIndex(ticket => ticket.id === selectedId);
+  const ordered = [...visible.slice(index + 1), ...visible.slice(0, Math.max(index, 0))];
+  return ordered.find(ticket => ticket.status === 'pending');
+}
+
 function renderQueue(refreshDetail = false) {
   const visible = getVisibleTickets();
   const previousId = selectedId;
   const selected = visible.find(ticket => ticket.id === previousId) ?? visible[0];
   selectedId = selected?.id;
+  nextPending.disabled = !nextPendingTicket(visible);
 
   list.innerHTML = visible.length ? visible.map(ticket => `
     <button type="button" class="incident" data-id="${escape(ticket.id)}" aria-pressed="${ticket.id === selectedId}">
@@ -242,18 +250,29 @@ refreshQueue.addEventListener('click', async () => {
   }
 });
 
-list.addEventListener('click', event => {
-  const button = event.target.closest('[data-id]');
-  if (!button) return;
-  selectedId = button.dataset.id;
+function openTicket(id) {
+  selectedId = id;
   announce();
   renderQueue(true);
   byId('incident-title').focus({ preventScroll: true });
   if (matchMedia('(max-width: 760px)').matches) detail.scrollIntoView({ block: 'start' });
+}
+
+list.addEventListener('click', event => {
+  const button = event.target.closest('[data-id]');
+  if (button) openTicket(button.dataset.id);
+});
+
+nextPending.addEventListener('click', () => {
+  const ticket = nextPendingTicket(getVisibleTickets());
+  if (!ticket) return;
+  if (byId('review-note')?.value.trim() && !confirm('Leave this ticket and discard the unsaved review reason?')) return;
+  openTicket(ticket.id);
 });
 
 function setLocked(locked) {
   for (const button of document.querySelectorAll('button')) button.disabled = locked;
+  if (!locked && snapshot) nextPending.disabled = !nextPendingTicket(getVisibleTickets());
   for (const control of [search, priority, status, channel]) control.disabled = locked;
   const note = byId('review-note');
   if (note) note.readOnly = locked;
