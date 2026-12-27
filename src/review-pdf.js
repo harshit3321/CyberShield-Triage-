@@ -53,25 +53,41 @@ export async function createReviewPdf(reviews, filters = { decision: '', from: '
   doc.registerFont('Hindi', font('NotoSansDevanagari-Regular'));
 
   function text(value, { size = 10, weight = 'Regular', color = palette.ink } = {}) {
+    const contentWidth = doc.page.width - margin * 2;
+    const bottomLimit = doc.page.height - doc.page.margins.bottom;
     doc.fontSize(size).fillColor(color);
-    for (const line of String(value).replace(/\r\n?/g, '\n').split('\n')) {
+    const lines = String(value).replace(/\r\n?/g, '\n').split('\n');
+    for (const [lineIndex, line] of lines.entries()) {
       if (!line) {
-        doc.font(weight).moveDown(.6);
+        if (lineIndex < lines.length - 1) {
+          doc.font(weight);
+          const gap = doc.currentLineHeight(true) * 0.6;
+          if (doc.y + gap <= bottomLimit) doc.y += gap;
+        }
         continue;
       }
       const runs = line.split(scriptRuns)
         .map((content, index) => ({ content, fontName: index % 2 ? 'Hindi' : weight }))
         .filter(run => run.content);
+      doc.font(runs[0].fontName);
+      if (doc.y + doc.currentLineHeight(true) > bottomLimit) doc.addPage();
       runs.forEach((run, index) => {
-        doc.font(run.fontName)
-          .text(run.content, { continued: index < runs.length - 1, lineGap: 2 });
+        doc.font(run.fontName);
+        const options = { width: contentWidth, continued: index < runs.length - 1, lineGap: 2 };
+        if (index === 0) doc.text(run.content, margin, doc.y, options);
+        else doc.text(run.content, options);
       });
+      doc.x = margin;
     }
   }
 
+  function ensureSpace(height) {
+    if (doc.y + height > doc.page.height - doc.page.margins.bottom) doc.addPage();
+  }
+
   function section(label) {
-    if (doc.y > doc.page.height - doc.page.margins.bottom - 58) doc.addPage();
-    doc.moveDown(.65);
+    if (doc.y + 58 > doc.page.height - doc.page.margins.bottom) doc.addPage();
+    else if (doc.y > doc.page.margins.top) doc.moveDown(.65);
     text(label, { size: 11, weight: 'Bold', color: palette.accent });
     doc.moveDown(.2);
   }
@@ -126,6 +142,7 @@ export async function createReviewPdf(reviews, filters = { decision: '', from: '
         text('Sender: ' + alert.sender);
         text('Subject: ' + alert.subject);
         text('Recorded at: ' + dateTime(alert.receivedAt));
+        ensureSpace(32);
         text('Message:', { weight: 'Bold' });
         text(alert.body);
       }
@@ -139,6 +156,8 @@ export async function createReviewPdf(reviews, filters = { decision: '', from: '
     const { count } = doc.bufferedPageRange();
     for (let index = 0; index < count; index++) {
       doc.switchToPage(index);
+      const bottomMargin = doc.page.margins.bottom;
+      doc.page.margins.bottom = 0;
       doc.rect(0, 0, doc.page.width, 52).fill(palette.header);
       doc.path('M57 12 L68 16 V24 C68 31 63 36 57 39 C51 36 46 31 46 24 V16 Z')
         .lineWidth(1.15).stroke('#B7BFFF');
@@ -150,6 +169,7 @@ export async function createReviewPdf(reviews, filters = { decision: '', from: '
       doc.text('CyberShield Triage / Review history', margin, y, { lineBreak: false });
       const pageLabel = 'Page ' + (index + 1) + ' of ' + count;
       doc.text(pageLabel, doc.page.width - margin - doc.widthOfString(pageLabel), y, { lineBreak: false });
+      doc.page.margins.bottom = bottomMargin;
     }
   } catch (error) {
     doc.destroy();
