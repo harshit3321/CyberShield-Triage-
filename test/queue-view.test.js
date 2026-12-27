@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import {
   DEFAULT_QUEUE_VIEW,
   buildQueueViewSearch,
+  describeQueueCount,
+  filterAndSortTickets,
   hasActiveQueueFilters,
   nextPendingTicket,
   parseQueueView,
@@ -156,4 +158,115 @@ test('shouldConfirmNoteDiscard only prompts when leaving a ticket with non-empty
   assert.equal(shouldConfirmNoteDiscard('Verified with payroll.', 't1', 't1'), false);
   assert.equal(shouldConfirmNoteDiscard('Verified with payroll.', 't1', 't2'), true);
   assert.equal(shouldConfirmNoteDiscard('Draft note.', 't1', undefined), true);
+});
+
+test('filterAndSortTickets combines search across all fields with filters and sorting', () => {
+  const fixtures = [
+    {
+      id: 'sample-1',
+      ticketId: 'CY-101',
+      title: 'Payroll account verification',
+      classification: 'Suspicious email',
+      priority: 'High',
+      status: 'pending',
+      evidence: [
+        {
+          id: 'ALT-101',
+          sender: 'benefits@payroll-review.invalid',
+          subject: 'Payroll account verification',
+          body: 'Verify your account details today.',
+          receivedAt: '2026-12-24T08:42:00Z',
+        },
+      ],
+    },
+    {
+      id: 'custom-sms',
+      ticketId: 'CY-202',
+      title: 'SMS from Delivery',
+      classification: 'Suspicious SMS',
+      priority: 'High',
+      status: 'approved',
+      custom: true,
+      channel: 'sms',
+      evidence: [
+        {
+          id: 'ALT-202',
+          sender: 'Delivery',
+          subject: '',
+          body: 'Click <script>alert(1)</script> [urgent] now.',
+          receivedAt: '2026-12-25T10:00:00Z',
+        },
+      ],
+    },
+    {
+      id: 'custom-email',
+      ticketId: 'CY-303',
+      title: 'Invoice update',
+      classification: 'Needs verification',
+      priority: 'Medium',
+      status: 'pending',
+      custom: true,
+      channel: 'email',
+      evidence: [
+        {
+          id: 'ALT-303',
+          sender: 'accounts@vendor.invalid',
+          subject: 'Invoice update',
+          body: 'Please confirm the updated invoice.',
+          receivedAt: '2026-12-23T07:00:00Z',
+        },
+      ],
+    },
+  ];
+  const snapshotBefore = structuredClone(fixtures);
+
+  assert.deepEqual(
+    filterAndSortTickets(fixtures, DEFAULT_QUEUE_VIEW, 'CY-101').map(t => t.id),
+    ['sample-1'],
+  );
+  assert.deepEqual(
+    filterAndSortTickets(fixtures, DEFAULT_QUEUE_VIEW, 'ALT-303').map(t => t.id),
+    ['custom-email'],
+  );
+  assert.deepEqual(
+    filterAndSortTickets(fixtures, DEFAULT_QUEUE_VIEW, 'vendor.invalid').map(t => t.id),
+    ['custom-email'],
+  );
+  assert.deepEqual(
+    filterAndSortTickets(fixtures, DEFAULT_QUEUE_VIEW, 'suspicious sms').map(t => t.id),
+    ['custom-sms'],
+  );
+  assert.deepEqual(
+    filterAndSortTickets(fixtures, DEFAULT_QUEUE_VIEW, '<script>alert(1)</script> [urgent]').map(t => t.id),
+    ['custom-sms'],
+  );
+  assert.deepEqual(
+    filterAndSortTickets(
+      fixtures,
+      { priority: 'High', status: 'reviewed', channel: 'sms', sort: 'newest' },
+      'delivery',
+    ).map(t => t.id),
+    ['custom-sms'],
+  );
+  assert.deepEqual(
+    filterAndSortTickets(
+      fixtures,
+      { priority: 'all', status: 'pending', channel: 'all', sort: 'oldest' },
+      '',
+    ).map(t => t.id),
+    ['custom-email', 'sample-1'],
+  );
+  assert.deepEqual(
+    filterAndSortTickets(fixtures, { ...DEFAULT_QUEUE_VIEW, priority: 'Low' }, ''),
+    [],
+  );
+  assert.deepEqual(fixtures, snapshotBefore);
+});
+
+test('describeQueueCount distinguishes empty workspace, zero matches, and singular/plural counts', () => {
+  assert.equal(describeQueueCount(0, 0), 'No tickets in this workspace yet');
+  assert.equal(describeQueueCount(0, 1), '0 of 1 ticket match');
+  assert.equal(describeQueueCount(0, 4), '0 of 4 tickets match');
+  assert.equal(describeQueueCount(1, 1), '1 of 1 ticket');
+  assert.equal(describeQueueCount(2, 4), '2 of 4 tickets');
 });

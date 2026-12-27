@@ -1,10 +1,12 @@
 import { evidenceLinkDestinations } from './link-evidence.js';
 import {
   buildQueueViewSearch,
+  describeQueueCount,
+  filterAndSortTickets,
+  hasActiveQueueFilters,
   nextPendingTicket,
   parseQueueView,
   shouldConfirmNoteDiscard,
-  sortTickets,
 } from './queue-view.js';
 
 const byId = id => document.getElementById(id);
@@ -56,21 +58,20 @@ function announce(value = '', error = false) {
 }
 
 function getVisibleTickets() {
-  const terms = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const filtered = snapshot.tickets.filter(ticket => {
-    if (priority.value !== 'all' && ticket.priority !== priority.value) return false;
-    const ticketChannel = ticket.custom ? ticket.channel : 'sample';
-    if (channel.value !== 'all' && ticketChannel !== channel.value) return false;
-    if (status.value === 'reviewed' && ticket.status === 'pending') return false;
-    if (status.value !== 'reviewed' && status.value !== 'all' && ticket.status !== status.value) return false;
-    if (!terms.length) return true;
-    const text = [
-      ticket.ticketId, ticket.title, ticket.classification,
-      ...ticket.evidence.flatMap(alert => [alert.id, alert.sender, alert.subject, alert.body]),
-    ].join(' ').toLowerCase();
-    return terms.every(term => text.includes(term));
-  });
-  return sortTickets(filtered, sort.value);
+  return filterAndSortTickets(snapshot.tickets, currentQueueView(), search.value);
+}
+
+function renderEmptyState(hasAnyTickets, activeFilters, searchText) {
+  if (!hasAnyTickets) {
+    return '<div class="empty empty-state"><p>No incident tickets in this workspace yet. Use Check a message or Reset demo alerts to add one.</p></div>';
+  }
+  const detailText = searchText
+    ? `No tickets match "${escape(searchText)}" with the current filters.`
+    : 'No tickets match the current filters.';
+  const recovery = activeFilters || searchText
+    ? '<button type="button" class="secondary" data-action="clear-queue-view">Clear search and filters</button>'
+    : '';
+  return `<div class="empty empty-state"><p>${detailText}</p>${recovery}</div>`;
 }
 
 function renderQueue(refreshDetail = false) {
@@ -80,6 +81,10 @@ function renderQueue(refreshDetail = false) {
   selectedId = selected?.id;
   nextPending.disabled = !nextPendingTicket(visible, selectedId);
 
+  const hasAnyTickets = snapshot.tickets.length > 0;
+  const searchText = search.value.trim();
+  const activeFilters = hasActiveQueueFilters(currentQueueView());
+
   list.innerHTML = visible.length ? visible.map(ticket => `
     <button type="button" class="incident" data-id="${escape(ticket.id)}" aria-pressed="${ticket.id === selectedId}">
       <span class="incident-top"><span class="ticket-code">${escape(ticket.ticketId)}</span>
@@ -87,15 +92,17 @@ function renderQueue(refreshDetail = false) {
       <strong>${escape(ticket.title)}</strong>
       <span class="incident-meta">${ticket.custom ? ticket.channel === 'email' ? 'Email' : 'SMS' : ticket.evidence.length + ' sample ' + (ticket.evidence.length === 1 ? 'alert' : 'alerts')} <span aria-hidden="true">·</span> ${statusLabels[ticket.status]}</span>
     </button>
-  `).join('') : '<p class="empty">No tickets match your search and filters.</p>';
-  const count = `${visible.length} of ${snapshot.tickets.length} tickets`;
+  `).join('') : renderEmptyState(hasAnyTickets, activeFilters, searchText);
+  const count = describeQueueCount(visible.length, snapshot.tickets.length);
   if (byId('ticket-count').textContent !== count) byId('ticket-count').textContent = count;
-  clearFilters.hidden = !search.value &&
-    [priority, status, channel].every(control => control.value === 'all') &&
-    sort.value === 'default';
+  clearFilters.hidden = !search.value && !activeFilters;
 
   if (refreshDetail || selectedId !== previousId) {
-    detail.innerHTML = selected ? ticketDetail(selected) : '<p class="empty">Clear or adjust the filters to see a ticket.</p>';
+    detail.innerHTML = selected
+      ? ticketDetail(selected)
+      : hasAnyTickets
+        ? '<p class="empty">Clear search or adjust the filters to see a ticket.</p>'
+        : '<p class="empty">Analyze a message or reset demo alerts to begin reviewing.</p>';
   }
 }
 
@@ -290,7 +297,7 @@ for (const control of [priority, status, channel, sort]) {
     }
   });
 }
-clearFilters.addEventListener('click', () => {
+function clearQueueView() {
   const previousView = currentQueueView();
   const previousSearch = search.value;
   search.value = '';
@@ -304,9 +311,11 @@ clearFilters.addEventListener('click', () => {
   }
   syncQueueUrl();
   renderQueue();
-  announce('Filters cleared.');
+  announce('Search and filters cleared.');
   search.focus();
-});
+}
+
+clearFilters.addEventListener('click', clearQueueView);
 
 refreshQueue.addEventListener('click', async () => {
   const previousId = selectedId;
@@ -343,6 +352,10 @@ function openTicket(id, announceMove = false) {
 }
 
 list.addEventListener('click', event => {
+  if (event.target.closest('[data-action="clear-queue-view"]')) {
+    clearQueueView();
+    return;
+  }
   const button = event.target.closest('[data-id]');
   if (button && button.dataset.id !== selectedId) openTicket(button.dataset.id);
 });

@@ -104,3 +104,40 @@ export function shouldConfirmNoteDiscard(note, currentId, nextId) {
   if (typeof note !== 'string' || !note.trim()) return false;
   return currentId !== nextId;
 }
+
+export function filterAndSortTickets(tickets, view = DEFAULT_QUEUE_VIEW, query = '') {
+  if (!Array.isArray(tickets)) return [];
+  const normalizedView = {
+    priority: QUEUE_FILTER_OPTIONS.priority.includes(view?.priority) ? view.priority : 'all',
+    status: QUEUE_FILTER_OPTIONS.status.includes(view?.status) ? view.status : 'all',
+    channel: QUEUE_FILTER_OPTIONS.channel.includes(view?.channel) ? view.channel : 'all',
+    sort: QUEUE_FILTER_OPTIONS.sort.includes(view?.sort) ? view.sort : 'default',
+  };
+  const terms = String(query ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const filtered = tickets.filter(ticket => {
+    if (normalizedView.priority !== 'all' && ticket.priority !== normalizedView.priority) return false;
+    const ticketChannel = ticket.custom ? ticket.channel : 'sample';
+    if (normalizedView.channel !== 'all' && ticketChannel !== normalizedView.channel) return false;
+    if (normalizedView.status === 'reviewed' && ticket.status === 'pending') return false;
+    if (normalizedView.status !== 'reviewed' && normalizedView.status !== 'all' && ticket.status !== normalizedView.status) {
+      return false;
+    }
+    if (!terms.length) return true;
+    const evidence = Array.isArray(ticket.evidence) ? ticket.evidence : [];
+    const text = [
+      ticket.ticketId ?? '',
+      ticket.title ?? '',
+      ticket.classification ?? '',
+      ...evidence.flatMap(alert => [alert?.id ?? '', alert?.sender ?? '', alert?.subject ?? '', alert?.body ?? '']),
+    ].join(' ').toLowerCase();
+    return terms.every(term => text.includes(term));
+  });
+  return sortTickets(filtered, normalizedView.sort);
+}
+
+export function describeQueueCount(visibleCount, totalCount) {
+  if (totalCount === 0) return 'No tickets in this workspace yet';
+  const noun = totalCount === 1 ? 'ticket' : 'tickets';
+  if (visibleCount === 0) return `0 of ${totalCount} ${noun} match`;
+  return `${visibleCount} of ${totalCount} ${noun}`;
+}
