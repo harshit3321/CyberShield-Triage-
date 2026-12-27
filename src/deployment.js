@@ -16,10 +16,14 @@ export function deploymentConfig(env = process.env) {
   const railway = Boolean(env.RAILWAY_PROJECT_ID);
   const domain = env.RAILWAY_PUBLIC_DOMAIN?.trim();
   const publicUrl = parsePublicOrigin(env.PUBLIC_ORIGIN?.trim() || (railway && domain ? 'https://' + domain : ''));
-  const port = Number(env.PORT ?? 3000);
+  const portText = String(env.PORT ?? 3000).trim();
+  const port = Number(portText);
   const localPath = env.SQLITE_PATH?.trim();
-  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('PORT must be a valid TCP port.');
+  if (!/^\d+$/.test(portText) || port > 65535) {
+    throw new Error('PORT must be a decimal TCP port between 0 and 65535.');
+  }
   if (railway && !publicUrl) throw new Error('Generate a Railway public domain before deploying.');
+  if (publicUrl && port === 0) throw new Error('Public hosting requires a fixed, nonzero PORT.');
 
   if (railway) {
     const mount = env.RAILWAY_VOLUME_MOUNT_PATH?.trim();

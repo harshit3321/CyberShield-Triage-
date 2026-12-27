@@ -34,6 +34,16 @@ test('Railway deployment uses the mounted database and requires a public domain 
   assert.equal(deploymentConfig({}).host, '127.0.0.1');
 });
 
+test('port configuration rejects accidental ephemeral and nondecimal public ports', () => {
+  for (const value of ['', '  ', '0x50', '3e3', '-1', '65536']) {
+    assert.throws(() => deploymentConfig({ PORT: value }), /decimal TCP port/, value);
+  }
+  assert.throws(() => deploymentConfig({ PORT: '0', PUBLIC_ORIGIN: 'https://demo.example' }), /fixed, nonzero PORT/);
+  assert.equal(deploymentConfig({ PORT: '0' }).port, 0);
+  assert.equal(deploymentConfig({ PORT: ' 8080 ' }).port, 8080);
+  assert.equal(deploymentConfig({}).port, 3000);
+});
+
 test('public email sign-in accepts the configured HTTPS origin and issues a secure session', async t => {
   const publicOrigin = 'https://example.up.railway.app';
   const host = new URL(publicOrigin).host;
