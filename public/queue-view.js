@@ -2,15 +2,18 @@ export const QUEUE_FILTER_OPTIONS = Object.freeze({
   priority: Object.freeze(['all', 'High', 'Medium', 'Low']),
   status: Object.freeze(['all', 'pending', 'reviewed', 'approved', 'rejected']),
   channel: Object.freeze(['all', 'email', 'sms', 'sample']),
+  sort: Object.freeze(['default', 'priority', 'oldest', 'newest']),
 });
 
 export const DEFAULT_QUEUE_VIEW = Object.freeze({
   priority: 'all',
   status: 'all',
   channel: 'all',
+  sort: 'default',
 });
 
 const FILTER_KEYS = Object.keys(QUEUE_FILTER_OPTIONS);
+const PRIORITY_RANK = Object.freeze({ High: 0, Medium: 1, Low: 2 });
 
 function readSingleParam(params, key) {
   const values = params.getAll(key);
@@ -25,6 +28,7 @@ export function parseQueueView(search = '') {
     priority: readSingleParam(params, 'priority') ?? DEFAULT_QUEUE_VIEW.priority,
     status: readSingleParam(params, 'status') ?? DEFAULT_QUEUE_VIEW.status,
     channel: readSingleParam(params, 'channel') ?? DEFAULT_QUEUE_VIEW.channel,
+    sort: readSingleParam(params, 'sort') ?? DEFAULT_QUEUE_VIEW.sort,
   };
 }
 
@@ -45,4 +49,44 @@ export function buildQueueViewSearch(currentSearch = '', view = DEFAULT_QUEUE_VI
 
 export function hasActiveQueueFilters(view = DEFAULT_QUEUE_VIEW) {
   return FILTER_KEYS.some(key => (view?.[key] ?? DEFAULT_QUEUE_VIEW[key]) !== DEFAULT_QUEUE_VIEW[key]);
+}
+
+// A grouped ticket's age is represented by the earliest valid alert receivedAt timestamp.
+export function ticketRecordedTimestamp(ticket) {
+  const evidence = Array.isArray(ticket?.evidence) ? ticket.evidence : [];
+  let earliest = null;
+  for (const alert of evidence) {
+    if (typeof alert?.receivedAt !== 'string' || !alert.receivedAt.trim()) continue;
+    const parsed = Date.parse(alert.receivedAt);
+    if (!Number.isFinite(parsed)) continue;
+    if (earliest === null || parsed < earliest) earliest = parsed;
+  }
+  return earliest;
+}
+
+export function sortTickets(tickets, sort = DEFAULT_QUEUE_VIEW.sort) {
+  const mode = QUEUE_FILTER_OPTIONS.sort.includes(sort) ? sort : DEFAULT_QUEUE_VIEW.sort;
+  if (mode === 'default') return tickets.slice();
+
+  return tickets
+    .map((ticket, index) => ({
+      ticket,
+      index,
+      rank: PRIORITY_RANK[ticket?.priority] ?? 3,
+      recordedAt: ticketRecordedTimestamp(ticket),
+    }))
+    .sort((a, b) => {
+      if (mode === 'priority') {
+        if (a.rank !== b.rank) return a.rank - b.rank;
+        return a.index - b.index;
+      }
+      if (a.recordedAt === null && b.recordedAt === null) return a.index - b.index;
+      if (a.recordedAt === null) return 1;
+      if (b.recordedAt === null) return -1;
+      if (a.recordedAt !== b.recordedAt) {
+        return mode === 'oldest' ? a.recordedAt - b.recordedAt : b.recordedAt - a.recordedAt;
+      }
+      return a.index - b.index;
+    })
+    .map(entry => entry.ticket);
 }

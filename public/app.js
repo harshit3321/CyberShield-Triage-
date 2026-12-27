@@ -1,5 +1,5 @@
 import { evidenceLinkDestinations } from './link-evidence.js';
-import { buildQueueViewSearch, parseQueueView } from './queue-view.js';
+import { buildQueueViewSearch, parseQueueView, sortTickets } from './queue-view.js';
 
 const byId = id => document.getElementById(id);
 const metrics = byId('metrics');
@@ -16,6 +16,7 @@ const search = byId('ticket-search');
 const priority = byId('ticket-priority');
 const status = byId('ticket-status');
 const channel = byId('ticket-channel');
+const sort = byId('ticket-sort');
 const clearFilters = byId('clear-filters');
 const refreshQueue = byId('refresh-queue');
 const nextPending = byId('next-pending');
@@ -50,7 +51,7 @@ function announce(value = '', error = false) {
 
 function getVisibleTickets() {
   const terms = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return snapshot.tickets.filter(ticket => {
+  const filtered = snapshot.tickets.filter(ticket => {
     if (priority.value !== 'all' && ticket.priority !== priority.value) return false;
     const ticketChannel = ticket.custom ? ticket.channel : 'sample';
     if (channel.value !== 'all' && ticketChannel !== channel.value) return false;
@@ -63,6 +64,7 @@ function getVisibleTickets() {
     ].join(' ').toLowerCase();
     return terms.every(term => text.includes(term));
   });
+  return sortTickets(filtered, sort.value);
 }
 
 function nextPendingTicket(visible) {
@@ -88,7 +90,9 @@ function renderQueue(refreshDetail = false) {
   `).join('') : '<p class="empty">No tickets match your search and filters.</p>';
   const count = `${visible.length} of ${snapshot.tickets.length} tickets`;
   if (byId('ticket-count').textContent !== count) byId('ticket-count').textContent = count;
-  clearFilters.hidden = !search.value && [priority, status, channel].every(control => control.value === 'all');
+  clearFilters.hidden = !search.value &&
+    [priority, status, channel].every(control => control.value === 'all') &&
+    sort.value === 'default';
 
   if (refreshDetail || selectedId !== previousId) {
     detail.innerHTML = selected ? ticketDetail(selected) : '<p class="empty">Clear or adjust the filters to see a ticket.</p>';
@@ -222,13 +226,14 @@ function draftSection(ticket) {
 }
 
 function currentQueueView() {
-  return { priority: priority.value, status: status.value, channel: channel.value };
+  return { priority: priority.value, status: status.value, channel: channel.value, sort: sort.value };
 }
 
 function applyQueueView(view) {
   priority.value = view.priority;
   status.value = view.status;
   channel.value = view.channel;
+  sort.value = view.sort;
 }
 
 function syncQueueUrl() {
@@ -241,13 +246,14 @@ function syncQueueUrl() {
 function resetFilters() {
   search.value = '';
   for (const control of [priority, status, channel]) control.value = 'all';
+  sort.value = 'default';
   syncQueueUrl();
 }
 
 applyQueueView(parseQueueView(location.search));
 
 search.addEventListener('input', () => renderQueue());
-for (const control of [priority, status, channel]) {
+for (const control of [priority, status, channel, sort]) {
   control.addEventListener('change', () => {
     syncQueueUrl();
     renderQueue();
@@ -297,7 +303,7 @@ nextPending.addEventListener('click', () => {
 function setLocked(locked) {
   for (const button of document.querySelectorAll('button')) button.disabled = locked;
   if (!locked && snapshot) nextPending.disabled = !nextPendingTicket(getVisibleTickets());
-  for (const control of [search, priority, status, channel]) control.disabled = locked;
+  for (const control of [search, priority, status, channel, sort]) control.disabled = locked;
   const note = byId('review-note');
   if (note) note.readOnly = locked;
 }
