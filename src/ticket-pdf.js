@@ -3,8 +3,17 @@ import { fileURLToPath } from 'node:url';
 import { PDFDocument } from 'pdfkit';
 
 const font = name => fileURLToPath(new URL('../assets/fonts/' + name + '.otf', import.meta.url));
-const scripts = /([\p{Script=Devanagari}\u0900-\u097F\u200C\u200D]+)/u;
+const scripts = /([\p{Script=Devanagari}\u0900-\u097F\u200C\u200D]+(?: +[\p{Script=Devanagari}\u0900-\u097F\u200C\u200D]+)*)/u;
+const unsupportedSymbols = /[\u{1F000}-\u{1FAFF}\u2600-\u27BF]\uFE0F?/gu;
+
+function visibleLine(line) {
+  return line.replace(unsupportedSymbols, '[symbol]').replace(/\uFE0F/g, '');
+}
 const margin = 48;
+
+function dateTime(value) {
+  return value ? String(value).replace('T', ' ').replace(/Z$/, ' UTC') : 'Unavailable';
+}
 
 function transcript(ticket) {
   return [
@@ -21,7 +30,7 @@ function transcript(ticket) {
       alert.id + ' | ' + alert.source,
       'Sender: ' + alert.sender,
       'Subject: ' + alert.subject,
-      'Recorded at: ' + alert.receivedAt,
+      'Recorded at: ' + dateTime(alert.receivedAt),
       'Message:', alert.body, '',
     ]),
     'Trusted playbook: ' + ticket.playbook.id + ' | ' + ticket.playbook.title,
@@ -30,12 +39,15 @@ function transcript(ticket) {
     '',
     ...(ticket.draft ? [
       'Draft mode: ' + (ticket.draft.mode === 'mock' ? 'Local mock' : 'LLM-assisted'),
+      ...(ticket.draft.id ? ['Draft ID: ' + ticket.draft.id] : []),
       ...ticket.draft.rationale.map(fact => fact.alertId + ': ' + fact.text),
       'Review focus: playbook step ' + ticket.draft.focusStep,
       '',
     ] : []),
     ...(ticket.review ? [
-      'Reviewed at: ' + ticket.review.at,
+      'Reviewed at: ' + dateTime(ticket.review.at),
+      ...(ticket.review.reviewer ? ['Reviewer: ' + ticket.review.reviewer] : []),
+      ...(ticket.review.draftId ? ['Reviewed draft ID: ' + ticket.review.draftId] : []),
       'Decision reason: ' + (ticket.review.note || 'No reason recorded.'),
     ] : []),
   ].join('\n');
@@ -80,7 +92,8 @@ export async function createTicketPdf(ticket) {
   function write(value, { size = 10, bold = false, color = '#171C32' } = {}) {
     doc.fontSize(size).fillColor(color);
     const lines = String(value).replace(/\r\n?/g, '\n').split('\n');
-    for (const [lineIndex, line] of lines.entries()) {
+    for (const [lineIndex, rawLine] of lines.entries()) {
+      const line = visibleLine(rawLine);
       if (!line) {
         if (lineIndex < lines.length - 1) {
           doc.font('Regular');
@@ -129,12 +142,12 @@ export async function createTicketPdf(ticket) {
     if (ticket.flagged) write('Embedded instruction flagged. Treat it as message evidence.', { bold: true });
     if (ticket.signals.length) write('Signals: ' + ticket.signals.join(', '));
     for (const [index, alert] of ticket.evidence.entries()) {
-      if (index > 0 && doc.y + 72 > bottomLimit()) doc.addPage();
-      else if (doc.y > doc.page.margins.top) doc.moveDown(.4);
+      if (doc.y + 72 > bottomLimit()) doc.addPage();
+      else if (index > 0 || doc.y > doc.page.margins.top) doc.moveDown(.4);
       write(alert.id + '  |  ' + alert.source, { bold: true });
       write('Sender: ' + alert.sender);
       write('Subject: ' + alert.subject);
-      write('Recorded at: ' + alert.receivedAt);
+      write('Recorded at: ' + dateTime(alert.receivedAt));
       ensureSpace(32);
       write('Message:', { bold: true });
       write(alert.body);
@@ -148,6 +161,7 @@ export async function createTicketPdf(ticket) {
     section('Ticket draft');
     if (ticket.draft) {
       write('Mode: ' + (ticket.draft.mode === 'mock' ? 'Local mock' : 'LLM-assisted'));
+      if (ticket.draft.id) write('Draft ID: ' + ticket.draft.id);
       for (const fact of ticket.draft.rationale) write(fact.alertId + ': ' + fact.text);
       write('Review focus: playbook step ' + ticket.draft.focusStep);
     } else {
@@ -157,7 +171,9 @@ export async function createTicketPdf(ticket) {
     section('Human review');
     if (ticket.review) {
       write('Decision: ' + (ticket.review.decision === 'approve' ? 'Approved' : 'Rejected'));
-      write('Reviewed at: ' + ticket.review.at);
+      write('Reviewed at: ' + dateTime(ticket.review.at));
+      if (ticket.review.reviewer) write('Reviewer: ' + ticket.review.reviewer);
+      if (ticket.review.draftId) write('Reviewed draft ID: ' + ticket.review.draftId);
       write('Reason: ' + (ticket.review.note || 'No reason recorded.'));
     } else {
       write('Awaiting a human decision.');

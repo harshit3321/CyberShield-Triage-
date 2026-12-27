@@ -4,7 +4,12 @@ import { PDFDocument } from 'pdfkit';
 import { reviewFilterLabel } from './review-filters.js';
 
 const font = name => fileURLToPath(new URL('../assets/fonts/' + name + '.otf', import.meta.url));
-const scriptRuns = /([\p{Script=Devanagari}\u0900-\u097F\u200C\u200D]+)/u;
+const scriptRuns = /([\p{Script=Devanagari}\u0900-\u097F\u200C\u200D]+(?: +[\p{Script=Devanagari}\u0900-\u097F\u200C\u200D]+)*)/u;
+const unsupportedSymbols = /[\u{1F000}-\u{1FAFF}\u2600-\u27BF]\uFE0F?/gu;
+
+function visibleLine(line) {
+  return line.replace(unsupportedSymbols, '[symbol]').replace(/\uFE0F/g, '');
+}
 const palette = { ink: '#171C32', muted: '#4A5575', accent: '#454CA6', rule: '#D9DFF0', header: '#131A2E' };
 const margin = 48;
 
@@ -26,7 +31,7 @@ function evidenceTranscript(reviews) {
         'Draft mode: ' + (draft.mode === 'mock' ? 'Local mock' : 'LLM-assisted'),
         ...draft.rationale.map(fact => fact.alertId + ': ' + fact.text),
         'Review focus: playbook step ' + draft.focusStep,
-      ] : ['Draft: None recorded.']),
+      ] : review.draftId ? ['Draft ID: ' + review.draftId] : ['Draft: None recorded.']),
       ...(details ? [
         'Priority: ' + details.priority,
         'Classification: ' + details.classification,
@@ -53,25 +58,42 @@ export async function createReviewPdf(reviews, filters = { decision: '', from: '
   doc.registerFont('Hindi', font('NotoSansDevanagari-Regular'));
 
   function text(value, { size = 10, weight = 'Regular', color = palette.ink } = {}) {
+    const contentWidth = doc.page.width - margin * 2;
+    const bottomLimit = doc.page.height - doc.page.margins.bottom;
     doc.fontSize(size).fillColor(color);
-    for (const line of String(value).replace(/\r\n?/g, '\n').split('\n')) {
+    const lines = String(value).replace(/\r\n?/g, '\n').split('\n');
+    for (const [lineIndex, rawLine] of lines.entries()) {
+      const line = visibleLine(rawLine);
       if (!line) {
-        doc.font(weight).moveDown(.6);
+        if (lineIndex < lines.length - 1) {
+          doc.font(weight);
+          const gap = doc.currentLineHeight(true) * 0.6;
+          if (doc.y + gap <= bottomLimit) doc.y += gap;
+        }
         continue;
       }
       const runs = line.split(scriptRuns)
         .map((content, index) => ({ content, fontName: index % 2 ? 'Hindi' : weight }))
         .filter(run => run.content);
+      doc.font(runs[0].fontName);
+      if (doc.y + doc.currentLineHeight(true) > bottomLimit) doc.addPage();
       runs.forEach((run, index) => {
-        doc.font(run.fontName)
-          .text(run.content, { continued: index < runs.length - 1, lineGap: 2 });
+        doc.font(run.fontName);
+        const options = { width: contentWidth, continued: index < runs.length - 1, lineGap: 2 };
+        if (index === 0) doc.text(run.content, margin, doc.y, options);
+        else doc.text(run.content, options);
       });
+      doc.x = margin;
     }
   }
 
+  function ensureSpace(height) {
+    if (doc.y + height > doc.page.height - doc.page.margins.bottom) doc.addPage();
+  }
+
   function section(label) {
-    if (doc.y > doc.page.height - doc.page.margins.bottom - 58) doc.addPage();
-    doc.moveDown(.65);
+    if (doc.y + 58 > doc.page.height - doc.page.margins.bottom) doc.addPage();
+    else if (doc.y > doc.page.margins.top) doc.moveDown(.65);
     text(label, { size: 11, weight: 'Bold', color: palette.accent });
     doc.moveDown(.2);
   }
@@ -100,7 +122,7 @@ export async function createReviewPdf(reviews, filters = { decision: '', from: '
       });
       text(review.title, { size: 19, weight: 'Bold' });
       text('Reviewed at: ' + dateTime(review.at));
-      if (review.reviewer) text('Reviewer: ' + review.reviewer);
+      text('Reviewer: ' + (review.reviewer || 'Unavailable'));
       if (details) text('Priority: ' + details.priority + '  |  Classification: ' + details.classification);
 
       section('Decision reason');
@@ -111,11 +133,14 @@ export async function createReviewPdf(reviews, filters = { decision: '', from: '
         text('Draft mode: ' + (draft.mode === 'mock' ? 'Local mock' : 'LLM-assisted') + '  |  Draft ID: ' + draft.id);
         for (const fact of draft.rationale) text(fact.alertId + ': ' + fact.text);
         text('Review focus: playbook step ' + draft.focusStep);
+      } else if (review.draftId) {
+        section('Draft rationale');
+        text('Draft ID: ' + review.draftId);
       }
 
       section('Alert evidence');
       if (!details) {
-        text('The original message was unavailable for this older review.');
+        text('Original alert evidence unavailable for this older review.');
         continue;
       }
       text(details.summary);
@@ -126,6 +151,7 @@ export async function createReviewPdf(reviews, filters = { decision: '', from: '
         text('Sender: ' + alert.sender);
         text('Subject: ' + alert.subject);
         text('Recorded at: ' + dateTime(alert.receivedAt));
+        ensureSpace(32);
         text('Message:', { weight: 'Bold' });
         text(alert.body);
       }
@@ -139,6 +165,8 @@ export async function createReviewPdf(reviews, filters = { decision: '', from: '
     const { count } = doc.bufferedPageRange();
     for (let index = 0; index < count; index++) {
       doc.switchToPage(index);
+      const bottomMargin = doc.page.margins.bottom;
+      doc.page.margins.bottom = 0;
       doc.rect(0, 0, doc.page.width, 52).fill(palette.header);
       doc.path('M57 12 L68 16 V24 C68 31 63 36 57 39 C51 36 46 31 46 24 V16 Z')
         .lineWidth(1.15).stroke('#B7BFFF');
@@ -150,6 +178,7 @@ export async function createReviewPdf(reviews, filters = { decision: '', from: '
       doc.text('CyberShield Triage / Review history', margin, y, { lineBreak: false });
       const pageLabel = 'Page ' + (index + 1) + ' of ' + count;
       doc.text(pageLabel, doc.page.width - margin - doc.widthOfString(pageLabel), y, { lineBreak: false });
+      doc.page.margins.bottom = bottomMargin;
     }
   } catch (error) {
     doc.destroy();

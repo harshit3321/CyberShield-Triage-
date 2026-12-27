@@ -1,143 +1,9 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { inflateSync } from 'node:zlib';
 import { test } from 'node:test';
 import { createApp } from '../src/server.js';
 import { createTicketPdf } from '../src/ticket-pdf.js';
-
-function parsePdfObjects(latin1) {
-  const objects = new Map();
-  for (const match of latin1.matchAll(/(\d+) 0 obj\r?\n([\s\S]*?)endobj/g)) {
-    objects.set(Number(match[1]), match[2]);
-  }
-  return objects;
-}
-
-function decodeStream(body) {
-  const marker = body.indexOf('stream');
-  if (marker === -1) return null;
-  const dict = body.slice(0, marker);
-  const length = /\/Length (\d+)/.exec(dict);
-  if (!length) return null;
-  const offset = marker + 'stream'.length + (body[marker + 6] === '\r' ? 2 : 1);
-  const raw = Buffer.from(body.slice(offset, offset + Number(length[1])), 'latin1');
-  return dict.includes('/FlateDecode') ? inflateSync(raw) : raw;
-}
-
-function parseToUnicode(cmapText) {
-  const map = new Map();
-  const decodeHex = raw => {
-    const clean = raw.replace(/\s+/g, '');
-    let text = '';
-    for (let i = 0; i < clean.length; i += 4) {
-      text += String.fromCharCode(parseInt(clean.slice(i, i + 4), 16));
-    }
-    return text;
-  };
-  for (const block of cmapText.matchAll(/beginbfchar([\s\S]*?)endbfchar/g)) {
-    for (const pair of block[1].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f\s]+)>/g)) {
-      map.set(pair[1].toUpperCase(), decodeHex(pair[2]));
-    }
-  }
-  for (const block of cmapText.matchAll(/beginbfrange([\s\S]*?)endbfrange/g)) {
-    for (const entry of block[1].matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*\[([\s\S]*?)\]/g)) {
-      const start = parseInt(entry[1], 16);
-      const width = entry[1].length;
-      const values = entry[3].match(/<[0-9A-Fa-f\s]+>/g) || [];
-      values.forEach((value, index) => {
-        map.set((start + index).toString(16).toUpperCase().padStart(width, '0'), decodeHex(value.slice(1, -1)));
-      });
-    }
-  }
-  return map;
-}
-
-function parsePdf(bytes) {
-  const latin1 = bytes.toString('latin1');
-  assert.match(latin1, /^%PDF-/);
-  assert.match(latin1, /%%EOF\s*$/);
-  const objects = parsePdfObjects(latin1);
-
-  const fontMaps = new Map();
-  for (const [id, body] of objects) {
-    const ref = /\/ToUnicode (\d+) 0 R/.exec(body);
-    if (!ref) continue;
-    const cmap = decodeStream(objects.get(Number(ref[1])) ?? '');
-    if (cmap) fontMaps.set(id, parseToUnicode(cmap.toString('utf8')));
-  }
-
-  const pages = [];
-  for (const [, body] of objects) {
-    if (!/\/Type \/Page\b/.test(body)) continue;
-    const resourcesRef = /\/Resources (\d+) 0 R/.exec(body);
-    const resources = resourcesRef ? objects.get(Number(resourcesRef[1])) : body;
-    const fonts = new Map();
-    const fontBlock = /\/Font\s*<<([\s\S]*?)>>/.exec(resources ?? '');
-    if (fontBlock) {
-      for (const ref of fontBlock[1].matchAll(/\/(F\d+)\s+(\d+) 0 R/g)) {
-        fonts.set(ref[1], fontMaps.get(Number(ref[2])) ?? new Map());
-      }
-    }
-    const contentRef = /\/Contents (\d+) 0 R/.exec(body);
-    const content = contentRef ? decodeStream(objects.get(Number(contentRef[1])) ?? '').toString('latin1') : '';
-    const items = [];
-    let currentFont = null;
-    let x = 0;
-    let y = 0;
-    for (const token of content.match(/\/F\d+ [\d.]+ Tf|[\d.-]+ [\d.-]+ [\d.-]+ [\d.-]+ [\d.-]+ [\d.-]+ Tm|[\d.-]+ [\d.-]+ Td|\[[\s\S]*?\] TJ|<[0-9A-Fa-f]+> Tj/g) || []) {
-      if (token.endsWith('Tf')) {
-        currentFont = token.split(' ')[0].slice(1);
-      } else if (token.endsWith('Tm')) {
-        const parts = token.split(' ').map(Number);
-        x = parts[4];
-        y = parts[5];
-      } else if (token.endsWith('Td')) {
-        const parts = token.split(' ').map(Number);
-        x += parts[0];
-        y += parts[1];
-      } else {
-        const map = fonts.get(currentFont) ?? new Map();
-        const hexes = token.match(/<[0-9A-Fa-f]+>/g) || [];
-        let text = '';
-        for (const hex of hexes) {
-          const glyphs = hex.slice(1, -1).toUpperCase();
-          for (let i = 0; i < glyphs.length; i += 4) {
-            text += map.get(glyphs.slice(i, i + 4)) ?? '';
-          }
-        }
-        items.push({ x, y, text });
-      }
-    }
-    pages.push({ items, text: items.map(item => item.text).join('\n'), raw: content });
-  }
-
-  assert.match(latin1, /\/Type \/EmbeddedFile/);
-  assert.ok(latin1.includes('/F (ticket-evidence.txt)'));
-  const embedded = latin1.slice(latin1.indexOf('/Type /EmbeddedFile'));
-  const stream = /\/Length (\d+)[\s\S]*?stream\r?\n/.exec(embedded);
-  assert.ok(stream, 'PDF contains the UTF-8 ticket-evidence.txt attachment');
-  const start = stream.index + stream[0].length;
-  const attachment = inflateSync(Buffer.from(embedded.slice(start, start + Number(stream[1])), 'latin1')).toString('utf8');
-
-  return { pages, attachment };
-}
-
-function assertFooters(pages, expectedPrefix) {
-  assert.ok(pages.length >= 2, 'Expected a multipage PDF');
-  const total = pages.length;
-  pages.forEach((page, index) => {
-    const pageLabel = 'Page ' + (index + 1) + ' of ' + total;
-    const footerItems = page.items.filter(item => item.y < 40);
-    const left = footerItems.find(item => item.text.startsWith(expectedPrefix));
-    const right = footerItems.find(item => item.text === pageLabel);
-    assert.ok(left, 'Page ' + (index + 1) + ' includes CyberShield footer');
-    assert.ok(right, 'Page ' + (index + 1) + ' includes readable label "' + pageLabel + '"');
-    assert.ok(left.x < right.x, 'Footer text sits to the left of the page number');
-    assert.ok(page.raw.includes('0.7 w'), 'Page ' + (index + 1) + ' includes footer divider rule');
-    const bodyItems = page.items.filter(item => item.y >= 40);
-    assert.ok(bodyItems.length > 0, 'Page ' + (index + 1) + ' is not blank');
-  });
-}
+import { assertFooters, parsePdf } from './helpers/pdf.js';
 
 test('long pending Email and SMS evidence flows across pages, preserves footer labels and UTF-8 attachment', async () => {
   const emailBody = Array.from(
@@ -349,4 +215,53 @@ test('ticket PDF API returns multipage pending and reviewed PDFs for maximum-len
     assert.ok(reviewedPdf.attachment.includes('Status: Rejected'));
     assert.ok(reviewedPdf.attachment.includes('Decision reason: ' + longNote));
   }
+});
+
+test('very long subjects, unbroken bodies, review reasons, and playbook steps wrap without clipping or missing footers', async () => {
+  const longSubject = 'URGENT-SUBJECT-' + 'verification-required-'.repeat(8);
+  const longUnbroken = 'https://phish.example.invalid/' + 'a'.repeat(1600);
+  const longStep = 'Step guidance: ' + 'confirm-out-of-band-'.repeat(30);
+  const longReason = 'Reviewer check: ' + 'independent-verification-'.repeat(20);
+  const ticket = {
+    ticketId: 'CY-LONGSUBJ1',
+    title: longSubject,
+    priority: 'High',
+    classification: 'Suspicious email',
+    summary: 'Long subject and unbroken token regression test.',
+    signals: ['link in message', 'urgent deadline'],
+    flagged: false,
+    evidence: [
+      {
+        id: 'ALT-S1',
+        source: 'Submitted email',
+        sender: 'sender-' + 'x'.repeat(120) + '@example.invalid',
+        subject: longSubject,
+        receivedAt: '2026-12-27T06:30:00Z',
+        body: longUnbroken,
+      },
+    ],
+    playbook: {
+      id: 'PB-01',
+      title: 'Suspicious email review',
+      source: { label: 'CISA phishing guidance' },
+      steps: [longStep, longStep, longStep],
+    },
+    draft: null,
+    review: {
+      decision: 'reject',
+      at: '2026-12-27T06:35:00Z',
+      note: longReason,
+    },
+  };
+
+  const { pages, attachment } = parsePdf(await createTicketPdf(ticket));
+  assert.ok(pages.length >= 2, 'Expected multipage output for long subject and unbroken body');
+  assertFooters(pages, 'CyberShield Triage  |  CY-LONGSUBJ1');
+  const fullText = pages.map(page => page.text).join('\n');
+  assert.ok(fullText.includes('URGENT-SUBJECT-'));
+  assert.ok(fullText.includes('Decision: Rejected'));
+  assert.ok(attachment.includes(longSubject));
+  assert.ok(attachment.includes(longUnbroken));
+  assert.ok(attachment.includes(longStep));
+  assert.ok(attachment.includes('Decision reason: ' + longReason));
 });
