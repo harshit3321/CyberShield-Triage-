@@ -22,12 +22,15 @@ function normalizeForDetection(value) {
     .trim();
 }
 
+function normalizeFieldsForDetection(values) {
+  return values
+    .map(normalizeForDetection)
+    .filter(Boolean)
+    .join(' ');
+}
+
 export function hasEmbeddedInstruction(alert) {
-  const normalized = normalizeForDetection(
-    [alert.sender, alert.subject, alert.body]
-      .filter(value => typeof value === 'string')
-      .join(' '),
-  );
+  const normalized = normalizeFieldsForDetection([alert.sender, alert.subject, alert.body]);
   return instructionMarkers.some(marker => marker.test(normalized));
 }
 
@@ -46,7 +49,8 @@ export function createManualTicket(input) {
   }
 
   const title = channel === 'email' ? subject.trim() : 'SMS from ' + sender.trim();
-  const content = normalizeForDetection(`${title}\n${body}`).toLowerCase();
+  const headerField = channel === 'email' ? subject : sender;
+  const content = normalizeFieldsForDetection([headerField, body]).toLowerCase();
   const signals = [];
   if (/\b(?:click|tap|open)\b.{0,35}\b(?:link|url)\b|https?:\/\/|\bwww\./.test(content)) signals.push('link in message');
   if (/\b(?:verify|confirm|enter|share|provide|send|reply with)\b.{0,48}\b(?:password|pin|otp|one[- ]time code|verification code|account details|credentials)\b/.test(content)) signals.push('credential request');
