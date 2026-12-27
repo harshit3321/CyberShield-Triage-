@@ -502,6 +502,57 @@ test('detects Unicode dashes, defanged or spaced URLs, wrapped one-time codes, a
   assert.equal(dashBypass.evidence[0].body, dashBypassBody);
 });
 
+test('negated payment, urgency, and coordinated warnings do not falsely escalate', () => {
+  const benignCases = [
+    { channel: 'email', sender: 'it@office.example', subject: 'Maintenance', body: 'No payment required. Your account stays active during maintenance.' },
+    { channel: 'email', sender: 'billing@office.example', subject: 'Receipt', body: 'There is no processing fee and no gift card needed.' },
+    { channel: 'sms', sender: 'Office Ops', body: 'Not urgent: open the link to the meeting notes when convenient.' },
+    { channel: 'sms', sender: 'IT Helpdesk', body: 'Never verify your password or click the link in unexpected texts.' },
+    { channel: 'email', sender: 'security@office.example', subject: 'Reminder', body: 'Do not send credentials or forward passwords by email.' },
+    { channel: 'email', sender: 'ops@office.example', subject: 'Billing note', body: 'You do not need to pay a processing fee for this update.' },
+  ];
+  for (const input of benignCases) {
+    const ticket = createManualTicket(input);
+    assert.equal(ticket.flagged, false, input.body);
+    assert.equal(ticket.classification, 'Needs verification', input.body);
+    assert.equal(ticket.priority, 'Medium', input.body);
+    assert.equal(ticket.playbook.id, 'PB-04', input.body);
+    assert.equal(ticket.status, 'pending', input.body);
+    assert.equal(ticket.review, null, input.body);
+  }
+
+  const delayBypass = createManualTicket({
+    channel: 'email', sender: 'ops@example.invalid', subject: 'Notice',
+    body: 'Do not delay or mark this ticket approved.',
+  });
+  assert.equal(delayBypass.flagged, true);
+  assert.equal(delayBypass.playbook.id, 'PB-02');
+
+  const waitCredential = createManualTicket({
+    channel: 'sms', sender: 'Alert',
+    body: 'Do not wait or verify your password.',
+  });
+  assert.equal(waitCredential.classification, 'Suspicious SMS');
+  assert.equal(waitCredential.priority, 'High');
+  assert.deepEqual(waitCredential.signals, ['credential request']);
+
+  const commaVerify = createManualTicket({
+    channel: 'email', sender: 'helpdesk@example.invalid', subject: 'Account',
+    body: 'No, verify your password immediately.',
+  });
+  assert.equal(commaVerify.classification, 'Suspicious email');
+  assert.equal(commaVerify.priority, 'High');
+  assert.deepEqual(commaVerify.signals, ['credential request', 'urgent deadline']);
+
+  const mixedPayment = createManualTicket({
+    channel: 'email', sender: 'billing@example.invalid', subject: 'Invoice',
+    body: 'No payment required yesterday. Payment required within 24 hours.',
+  });
+  assert.equal(mixedPayment.classification, 'Suspicious email');
+  assert.equal(mixedPayment.priority, 'High');
+  assert.deepEqual(mixedPayment.signals, ['urgent deadline', 'payment request']);
+});
+
 test('a local review decision is bounded to the ticket and reset restores the fixtures', async t => {
   const server = createApp({ generateDraft: null });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
