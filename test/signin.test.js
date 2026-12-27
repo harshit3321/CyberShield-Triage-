@@ -367,3 +367,70 @@ test('expired session shows clear message while ordinary sign-out stays neutral 
   assert.match(appSource, /await post\('\/api\/auth\/logout'\);\r?\n\s*location\.replace\('\/login'\);/);
   assert.doesNotMatch(appSource, /localStorage|sessionStorage/);
 });
+
+test('Google sign-in explains unavailable and provider error states with email and mock demo paths', async () => {
+  const unavailableDom = createSignInDom();
+  const demoRedirects = [];
+  await initSignIn({
+    doc: unavailableDom.doc,
+    loc: { pathname: '/login/google', search: '?error=unavailable', replace: target => demoRedirects.push(target) },
+    fetchFn: async url => url === '/api/auth/options'
+      ? jsonResponse(200, { draftMode: 'mock', googleAvailable: false })
+      : (assert.equal(url, '/api/auth/demo'), jsonResponse(200, {})),
+  });
+  assert.match(unavailableDom.panel.innerHTML, /unavailable because OAuth credentials are not configured/i);
+  assert.match(unavailableDom.panel.innerHTML, /href="\/login\/email"/);
+  assert.match(unavailableDom.panel.innerHTML, /data-route="\/api\/auth\/demo"/);
+  assert.match(unavailableDom.panel.innerHTML, /Start mock demo/);
+  assert.doesNotMatch(unavailableDom.panel.innerHTML, /href="\/auth\/google\/start"/);
+  assert.equal(unavailableDom.message.hidden, false);
+  assert.equal(unavailableDom.message.getAttribute('role'), 'alert');
+  assert.match(unavailableDom.message.textContent, /not configured on this server/i);
+
+  await unavailableDom.panel.dispatch('submit', { target: unavailableDom.form });
+  assert.deepEqual(demoRedirects, ['/']);
+
+  const providerErrorDom = createSignInDom();
+  await initSignIn({
+    doc: providerErrorDom.doc,
+    loc: { pathname: '/login/google', search: '?error=sign-in', replace() {} },
+    fetchFn: async () => jsonResponse(200, { draftMode: 'mock', googleAvailable: true }),
+  });
+  assert.match(providerErrorDom.panel.innerHTML, /href="\/auth\/google\/start"/);
+  assert.match(providerErrorDom.panel.innerHTML, /href="\/login\/email"/);
+  assert.match(providerErrorDom.panel.innerHTML, /data-route="\/api\/auth\/demo"/);
+  assert.equal(providerErrorDom.message.hidden, false);
+  assert.equal(providerErrorDom.message.getAttribute('role'), 'alert');
+  assert.match(providerErrorDom.message.textContent, /Google sign-in could not be completed/);
+});
+
+test('server reports unavailable Google sign-in and redirects provider errors safely', async t => {
+  const prevId = process.env.GOOGLE_CLIENT_ID;
+  const prevSecret = process.env.GOOGLE_CLIENT_SECRET;
+  delete process.env.GOOGLE_CLIENT_ID;
+  delete process.env.GOOGLE_CLIENT_SECRET;
+  t.after(() => {
+    if (prevId === undefined) delete process.env.GOOGLE_CLIENT_ID;
+    else process.env.GOOGLE_CLIENT_ID = prevId;
+    if (prevSecret === undefined) delete process.env.GOOGLE_CLIENT_SECRET;
+    else process.env.GOOGLE_CLIENT_SECRET = prevSecret;
+  });
+
+  const app = createApp({ generateDraft: null });
+  app.listen(0, '127.0.0.1');
+  await once(app, 'listening');
+  t.after(() => new Promise(resolve => app.close(resolve)));
+  const origin = 'http://127.0.0.1:' + app.address().port;
+
+  const options = await fetch(origin + '/api/auth/options').then(response => response.json());
+  assert.equal(options.googleAvailable, false);
+  assert.equal(options.draftMode, 'mock');
+
+  const start = await fetch(origin + '/auth/google/start', { redirect: 'manual' });
+  assert.equal(start.status, 303);
+  assert.equal(start.headers.get('location'), '/login/google?error=unavailable');
+
+  const callback = await fetch(origin + '/auth/google/callback?state=invalid', { redirect: 'manual' });
+  assert.equal(callback.status, 303);
+  assert.equal(callback.headers.get('location'), '/login/google?error=sign-in');
+});

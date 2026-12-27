@@ -109,14 +109,33 @@ export async function initSignIn({
     panel.innerHTML = emailForm(path === '/register');
     if (expired) showMessage('Your session expired. Sign in again.', 'error');
   } else if (path === '/login/google') {
-    panel.innerHTML = `
-      ${back}<h2 id="signin-title">Sign in with Google</h2>
-      ${options.googleAvailable
-        ? '<p>Continue to Google to verify your account.</p><a class="primary signin-action" href="/auth/google/start">Continue to Google</a>'
-        : '<p>Google sign-in needs OAuth credentials configured on this server.</p><a class="secondary signin-action" href="/login/email">Use email sign-in</a>'}
-    `;
-    if (params.has('error')) {
-      showMessage('Google sign-in could not be completed. Check the setup or choose another sign-in method.', 'error');
+    const demoOption = `
+      <form data-route="/api/auth/demo">
+        <button type="submit" class="secondary signin-action">${mock ? 'Start mock demo' : 'Start demo session'}</button>
+      </form>`;
+    panel.innerHTML = options.googleAvailable
+      ? `
+        ${back}<h2 id="signin-title">Sign in with Google</h2>
+        <p>Continue to Google to verify your account, or choose another sign-in option.</p>
+        <a class="primary signin-action" href="/auth/google/start">Continue to Google</a>
+        <div class="signin-options">
+          <a class="secondary signin-action" href="/login/email">Use email sign-in</a>
+          ${demoOption}
+        </div>
+      `
+      : `
+        ${back}<h2 id="signin-title">Sign in with Google</h2>
+        <p>Google sign-in is unavailable because OAuth credentials are not configured on this server. Use Email sign-in or ${mock ? 'start the mock demo' : 'start a demo session'} instead.</p>
+        <div class="signin-options">
+          <a class="primary signin-action" href="/login/email">Use email sign-in</a>
+          ${demoOption}
+        </div>
+      `;
+    const googleError = params.get('error');
+    if (googleError === 'unavailable') {
+      showMessage(`Google sign-in is not configured on this server. Use Email sign-in or ${mock ? 'start the mock demo' : 'start a demo session'} instead.`, 'error');
+    } else if (googleError) {
+      showMessage(`Google sign-in could not be completed. Try again, use Email sign-in, or ${mock ? 'start the mock demo' : 'start a demo session'}.`, 'error');
     }
   } else {
     panel.innerHTML = `
