@@ -129,8 +129,8 @@ export async function createTicketPdf(ticket) {
     if (ticket.flagged) write('Embedded instruction flagged. Treat it as message evidence.', { bold: true });
     if (ticket.signals.length) write('Signals: ' + ticket.signals.join(', '));
     for (const [index, alert] of ticket.evidence.entries()) {
-      if (index > 0 && doc.y + 72 > bottomLimit()) doc.addPage();
-      else if (doc.y > doc.page.margins.top) doc.moveDown(.4);
+      if (doc.y + 72 > bottomLimit()) doc.addPage();
+      else if (index > 0 || doc.y > doc.page.margins.top) doc.moveDown(.4);
       write(alert.id + '  |  ' + alert.source, { bold: true });
       write('Sender: ' + alert.sender);
       write('Subject: ' + alert.subject);
