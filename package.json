@@ -9,6 +9,7 @@
   "scripts": {
     "start": "node src/server.js",
     "test": "node --test",
+    "test:rehearsal": "node --test scripts/rehearse-demo.js",
     "test:live": "node scripts/verify-live.js"
   },
   "dependencies": {
