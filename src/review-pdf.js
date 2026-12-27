@@ -4,7 +4,12 @@ import { PDFDocument } from 'pdfkit';
 import { reviewFilterLabel } from './review-filters.js';
 
 const font = name => fileURLToPath(new URL('../assets/fonts/' + name + '.otf', import.meta.url));
-const scriptRuns = /([\p{Script=Devanagari}\u0900-\u097F\u200C\u200D]+)/u;
+const scriptRuns = /([\p{Script=Devanagari}\u0900-\u097F\u200C\u200D]+(?: +[\p{Script=Devanagari}\u0900-\u097F\u200C\u200D]+)*)/u;
+const unsupportedSymbols = /[\u{1F000}-\u{1FAFF}\u2600-\u27BF]\uFE0F?/gu;
+
+function visibleLine(line) {
+  return line.replace(unsupportedSymbols, '[symbol]').replace(/\uFE0F/g, '');
+}
 const palette = { ink: '#171C32', muted: '#4A5575', accent: '#454CA6', rule: '#D9DFF0', header: '#131A2E' };
 const margin = 48;
 
@@ -57,7 +62,8 @@ export async function createReviewPdf(reviews, filters = { decision: '', from: '
     const bottomLimit = doc.page.height - doc.page.margins.bottom;
     doc.fontSize(size).fillColor(color);
     const lines = String(value).replace(/\r\n?/g, '\n').split('\n');
-    for (const [lineIndex, line] of lines.entries()) {
+    for (const [lineIndex, rawLine] of lines.entries()) {
+      const line = visibleLine(rawLine);
       if (!line) {
         if (lineIndex < lines.length - 1) {
           doc.font(weight);

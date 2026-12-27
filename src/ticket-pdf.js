@@ -3,7 +3,12 @@ import { fileURLToPath } from 'node:url';
 import { PDFDocument } from 'pdfkit';
 
 const font = name => fileURLToPath(new URL('../assets/fonts/' + name + '.otf', import.meta.url));
-const scripts = /([\p{Script=Devanagari}\u0900-\u097F\u200C\u200D]+)/u;
+const scripts = /([\p{Script=Devanagari}\u0900-\u097F\u200C\u200D]+(?: +[\p{Script=Devanagari}\u0900-\u097F\u200C\u200D]+)*)/u;
+const unsupportedSymbols = /[\u{1F000}-\u{1FAFF}\u2600-\u27BF]\uFE0F?/gu;
+
+function visibleLine(line) {
+  return line.replace(unsupportedSymbols, '[symbol]').replace(/\uFE0F/g, '');
+}
 const margin = 48;
 
 function transcript(ticket) {
@@ -80,7 +85,8 @@ export async function createTicketPdf(ticket) {
   function write(value, { size = 10, bold = false, color = '#171C32' } = {}) {
     doc.fontSize(size).fillColor(color);
     const lines = String(value).replace(/\r\n?/g, '\n').split('\n');
-    for (const [lineIndex, line] of lines.entries()) {
+    for (const [lineIndex, rawLine] of lines.entries()) {
+      const line = visibleLine(rawLine);
       if (!line) {
         if (lineIndex < lines.length - 1) {
           doc.font('Regular');
