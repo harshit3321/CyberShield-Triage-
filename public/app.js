@@ -436,18 +436,33 @@ function loadPhoneRegions() {
 countrySearch.addEventListener('input', renderPhoneRegions);
 const screenshotInput = byId('alert-screenshot');
 const screenshotButton = byId('read-screenshot');
+const screenshotCancel = byId('cancel-screenshot');
 const screenshotStatus = byId('screenshot-status');
-let readingScreenshot = false;
-let screenshotRun = 0;
+let screenshotJob;
+
+function setScreenshotJob(job) {
+  screenshotJob = job;
+  screenshotButton.disabled = Boolean(job);
+  screenshotInput.disabled = Boolean(job);
+  screenshotCancel.hidden = !job;
+}
+
+screenshotCancel.addEventListener('click', () => {
+  screenshotJob?.abort();
+  setScreenshotJob(undefined);
+  screenshotStatus.textContent = t('Screenshot extraction canceled.');
+  screenshotButton.focus();
+});
 
 alertDialog.addEventListener('close', () => {
-  screenshotRun++;
+  screenshotJob?.abort();
+  setScreenshotJob(undefined);
   screenshotInput.value = '';
   screenshotStatus.hidden = true;
 });
 
 screenshotButton.addEventListener('click', async () => {
-  if (readingScreenshot) return;
+  if (screenshotJob) return;
   const file = screenshotInput.files[0];
   screenshotStatus.hidden = false;
   if (!file) {
@@ -457,16 +472,14 @@ screenshotButton.addEventListener('click', async () => {
   }
   const body = alertForm.elements.body;
   const existingText = body.value;
-  const run = ++screenshotRun;
-  const active = () => run === screenshotRun && alertDialog.open;
-  readingScreenshot = true;
-  screenshotButton.disabled = true;
-  screenshotInput.disabled = true;
+  const job = new AbortController();
+  const active = () => screenshotJob === job && alertDialog.open;
+  setScreenshotJob(job);
   screenshotStatus.textContent = t('Reading screenshot…');
   try {
     const text = await readScreenshot(file, percent => {
       if (active()) screenshotStatus.textContent = t('Reading screenshot…') + ' ' + percent + '%';
-    });
+    }, job.signal);
     if (!active()) return;
     if (!text) {
       screenshotStatus.textContent = t('No text found. Crop around the message and try again.');
@@ -482,18 +495,15 @@ screenshotButton.addEventListener('click', async () => {
       : 'Text extracted. Check it and select Analyze message.');
     body.focus();
   } catch (error) {
-    if (active()) {
+    if (!active()) return;
     const knownErrors = [
       'Choose a PNG, JPEG or WebP screenshot up to 8 MB.',
       'Screenshot reading timed out. Try a clearer crop or paste the message.',
     ];
     screenshotStatus.textContent = t(knownErrors.includes(error.message)
       ? error.message : 'Could not read text from the screenshot.');
-    }
   } finally {
-    readingScreenshot = false;
-    screenshotButton.disabled = false;
-    screenshotInput.disabled = false;
+    if (screenshotJob === job) setScreenshotJob(undefined);
   }
 });
 

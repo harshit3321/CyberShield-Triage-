@@ -147,6 +147,8 @@ const hindi = Object.fromEntries([
   ['Screenshot (PNG, JPEG or WebP)', 'स्क्रीनशॉट (PNG, JPEG या WebP)'], ['Extract text', 'टेक्स्ट निकालें'],
   ['Choose a PNG, JPEG or WebP screenshot up to 8 MB.', '8 MB तक का PNG, JPEG या WebP स्क्रीनशॉट चुनें।'],
   ['Reading screenshot…', 'स्क्रीनशॉट पढ़ा जा रहा है…'],
+  ['Cancel extraction', 'टेक्स्ट निकालना रद्द करें'],
+  ['Screenshot extraction canceled.', 'स्क्रीनशॉट से टेक्स्ट निकालना रद्द किया गया।'],
   ['Screenshot reading timed out. Try a clearer crop or paste the message.', 'स्क्रीनशॉट पढ़ने का समय पूरा हुआ। साफ़ हिस्सा काटकर फिर कोशिश करें या संदेश पेस्ट करें।'],
   ['Could not read text from the screenshot.', 'स्क्रीनशॉट से टेक्स्ट नहीं पढ़ा जा सका।'],
   ['No text found. Crop around the message and try again.', 'टेक्स्ट नहीं मिला। संदेश वाला हिस्सा काटकर फिर कोशिश करें।'],

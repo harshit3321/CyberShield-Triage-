@@ -24,27 +24,36 @@ async function prepareImage(file) {
   }
 }
 
-export async function readScreenshot(file, progress) {
+export async function readScreenshot(file, progress, signal) {
+  signal?.throwIfAborted();
   const image = await prepareImage(file);
+  signal?.throwIfAborted();
   const { default: { createWorker } } = await import('/ocr/tesseract.esm.min.js');
+  return recognizeScreenshot(image, createWorker, progress, signal);
+}
+
+export async function recognizeScreenshot(image, createWorker, progress, signal) {
+  signal?.throwIfAborted();
   let worker;
   let timer;
-  let expired = false;
+  let stopped = false;
+  let abort;
   const work = async () => {
-    worker = await createWorker(['eng', 'hin'], 1, {
+    const created = await createWorker(['eng', 'hin'], 1, {
       workerPath: '/ocr/worker.min.js',
       corePath: '/ocr/tesseract-core-lstm.wasm.js',
       langPath: '/ocr',
       workerBlobURL: false,
       cacheMethod: 'none',
       logger: event => {
-        if (event.status === 'recognizing text') progress(Math.round(event.progress * 100));
+        if (!stopped && event.status === 'recognizing text') progress(Math.round(event.progress * 100));
       },
     });
-    if (expired) {
-      await worker.terminate();
+    if (stopped) {
+      await created.terminate();
       return '';
     }
+    worker = created;
     const { data } = await worker.recognize(image);
     return data.text.trim();
   };
@@ -52,14 +61,16 @@ export async function readScreenshot(file, progress) {
     return await Promise.race([
       work(),
       new Promise((_, reject) => {
-        timer = setTimeout(() => {
-          expired = true;
-          reject(new Error('Screenshot reading timed out. Try a clearer crop or paste the message.'));
-        }, 45_000);
+        abort = () => reject(signal.reason);
+        signal?.addEventListener('abort', abort, { once: true });
+        if (signal?.aborted) abort();
+        timer = setTimeout(() => reject(new Error('Screenshot reading timed out. Try a clearer crop or paste the message.')), 45_000);
       }),
     ]);
   } finally {
+    stopped = true;
     clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
     if (worker) await worker.terminate();
   }
 }
