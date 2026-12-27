@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { createApp } from '../src/server.js';
+import { parsePdf } from '../test/helpers/pdf.js';
 
 const sampleCases = [
   { classification: 'Likely benign', playbook: 'PB-03', priority: 'Low', evidenceCount: 1 },
@@ -43,6 +44,7 @@ test('CyberShield judging rehearsal', async t => {
   t.after(stop);
   let cookie;
   let initial;
+  let approved;
   await t.test('start a keyless mock session on loopback', async () => {
     const health = await request(origin, '/healthz');
     assert.equal((await health.json()).status, 'ready');
@@ -78,4 +80,30 @@ test('CyberShield judging rehearsal', async t => {
       assert.deepEqual(snapshot.reviewHistory, []);
     });
   }
+  await t.test('require a human decision and verify the private PDF receipt', async () => {
+    const ticket = initial.tickets.find(item => item.classification === 'Suspicious email');
+    const queue = await request(origin, '/api/triage', { cookie });
+    const pending = (await queue.json()).tickets.find(item => item.id === ticket.id);
+    const path = '/api/tickets/' + ticket.id + '/review';
+    const decision = { decision: 'approve', note: 'Synthetic rehearsal: verified the payroll evidence.' };
+    assert.ok(pending.draft?.id, 'the reviewer must have a draft to verify');
+    await request(origin, path, { cookie, body: decision, expected: 409 });
+    const reviewed = await request(origin, path, { cookie, body: { ...decision, draftId: pending.draft.id } });
+    const snapshot = await reviewed.json();
+    approved = snapshot.tickets.find(item => item.id === ticket.id);
+    assert.equal(approved.status, 'approved');
+    assert.equal(approved.review.draftId, pending.draft.id);
+    assert.equal(snapshot.reviewHistory.length, 1);
+    const [event] = snapshot.reviewHistory;
+    const receipt = '/api/reviews/' + event.receiptId + '/receipt.pdf';
+    await request(origin, receipt, { expected: 401 });
+    const pdf = await request(origin, receipt, { cookie });
+    assert.equal(pdf.headers.get('content-type'), 'application/pdf');
+    assert.equal(pdf.headers.get('cache-control'), 'private, no-store');
+    const { attachment } = parsePdf(Buffer.from(await pdf.arrayBuffer()), 'review-evidence.txt');
+    assert.ok(attachment.includes('Decision: Approved'));
+    assert.ok(attachment.includes('Draft ID: ' + pending.draft.id));
+    assert.ok(attachment.includes(decision.note));
+    assert.ok(attachment.includes(ticket.evidence[0].body));
+  });
 });
