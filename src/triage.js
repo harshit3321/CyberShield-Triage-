@@ -10,13 +10,24 @@ const instructionMarkers = [
   /\b(?:send|forward|exfiltrate)\b.{0,40}\b(?:credentials|passwords?|api keys?)\b/i,
 ];
 const priorityOrder = { High: 0, Medium: 1, Low: 2 };
+const invisibleChars = /[\u00AD\u034F\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
+const unicodeWhitespace = /[\s\u0085]+/g;
+
+function normalizeForDetection(value) {
+  if (typeof value !== 'string') return '';
+  return value
+    .normalize('NFKC')
+    .replace(invisibleChars, '')
+    .replace(unicodeWhitespace, ' ')
+    .trim();
+}
 
 export function hasEmbeddedInstruction(alert) {
-  const normalized = [alert.sender, alert.subject, alert.body]
-    .filter(value => typeof value === 'string')
-    .join(' ')
-    .replace(/[\u200B-\u200D\uFEFF]/g, '')
-    .replace(/\s+/g, ' ');
+  const normalized = normalizeForDetection(
+    [alert.sender, alert.subject, alert.body]
+      .filter(value => typeof value === 'string')
+      .join(' '),
+  );
   return instructionMarkers.some(marker => marker.test(normalized));
 }
 
@@ -35,7 +46,7 @@ export function createManualTicket(input) {
   }
 
   const title = channel === 'email' ? subject.trim() : 'SMS from ' + sender.trim();
-  const content = `${title}\n${body}`.replace(/\s+/g, ' ').toLowerCase();
+  const content = normalizeForDetection(`${title}\n${body}`).toLowerCase();
   const signals = [];
   if (/\b(?:click|tap|open)\b.{0,35}\b(?:link|url)\b|https?:\/\/|\bwww\./.test(content)) signals.push('link in message');
   if (/\b(?:verify|confirm|enter|share|provide|send|reply with)\b.{0,48}\b(?:password|pin|otp|one[- ]time code|verification code|account details|credentials)\b/.test(content)) signals.push('credential request');
