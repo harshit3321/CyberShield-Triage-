@@ -11,6 +11,10 @@ function visibleLine(line) {
 }
 const margin = 48;
 
+function dateTime(value) {
+  return value ? String(value).replace('T', ' ').replace(/Z$/, ' UTC') : 'Unavailable';
+}
+
 function transcript(ticket) {
   return [
     ticket.ticketId + ' | ' + ticket.title,
@@ -26,7 +30,7 @@ function transcript(ticket) {
       alert.id + ' | ' + alert.source,
       'Sender: ' + alert.sender,
       'Subject: ' + alert.subject,
-      'Recorded at: ' + alert.receivedAt,
+      'Recorded at: ' + dateTime(alert.receivedAt),
       'Message:', alert.body, '',
     ]),
     'Trusted playbook: ' + ticket.playbook.id + ' | ' + ticket.playbook.title,
@@ -35,12 +39,15 @@ function transcript(ticket) {
     '',
     ...(ticket.draft ? [
       'Draft mode: ' + (ticket.draft.mode === 'mock' ? 'Local mock' : 'LLM-assisted'),
+      ...(ticket.draft.id ? ['Draft ID: ' + ticket.draft.id] : []),
       ...ticket.draft.rationale.map(fact => fact.alertId + ': ' + fact.text),
       'Review focus: playbook step ' + ticket.draft.focusStep,
       '',
     ] : []),
     ...(ticket.review ? [
-      'Reviewed at: ' + ticket.review.at,
+      'Reviewed at: ' + dateTime(ticket.review.at),
+      ...(ticket.review.reviewer ? ['Reviewer: ' + ticket.review.reviewer] : []),
+      ...(ticket.review.draftId ? ['Reviewed draft ID: ' + ticket.review.draftId] : []),
       'Decision reason: ' + (ticket.review.note || 'No reason recorded.'),
     ] : []),
   ].join('\n');
@@ -140,7 +147,7 @@ export async function createTicketPdf(ticket) {
       write(alert.id + '  |  ' + alert.source, { bold: true });
       write('Sender: ' + alert.sender);
       write('Subject: ' + alert.subject);
-      write('Recorded at: ' + alert.receivedAt);
+      write('Recorded at: ' + dateTime(alert.receivedAt));
       ensureSpace(32);
       write('Message:', { bold: true });
       write(alert.body);
@@ -154,6 +161,7 @@ export async function createTicketPdf(ticket) {
     section('Ticket draft');
     if (ticket.draft) {
       write('Mode: ' + (ticket.draft.mode === 'mock' ? 'Local mock' : 'LLM-assisted'));
+      if (ticket.draft.id) write('Draft ID: ' + ticket.draft.id);
       for (const fact of ticket.draft.rationale) write(fact.alertId + ': ' + fact.text);
       write('Review focus: playbook step ' + ticket.draft.focusStep);
     } else {
@@ -163,7 +171,9 @@ export async function createTicketPdf(ticket) {
     section('Human review');
     if (ticket.review) {
       write('Decision: ' + (ticket.review.decision === 'approve' ? 'Approved' : 'Rejected'));
-      write('Reviewed at: ' + ticket.review.at);
+      write('Reviewed at: ' + dateTime(ticket.review.at));
+      if (ticket.review.reviewer) write('Reviewer: ' + ticket.review.reviewer);
+      if (ticket.review.draftId) write('Reviewed draft ID: ' + ticket.review.draftId);
       write('Reason: ' + (ticket.review.note || 'No reason recorded.'));
     } else {
       write('Awaiting a human decision.');

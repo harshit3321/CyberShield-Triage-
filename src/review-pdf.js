@@ -31,7 +31,7 @@ function evidenceTranscript(reviews) {
         'Draft mode: ' + (draft.mode === 'mock' ? 'Local mock' : 'LLM-assisted'),
         ...draft.rationale.map(fact => fact.alertId + ': ' + fact.text),
         'Review focus: playbook step ' + draft.focusStep,
-      ] : ['Draft: None recorded.']),
+      ] : review.draftId ? ['Draft ID: ' + review.draftId] : ['Draft: None recorded.']),
       ...(details ? [
         'Priority: ' + details.priority,
         'Classification: ' + details.classification,
@@ -122,7 +122,7 @@ export async function createReviewPdf(reviews, filters = { decision: '', from: '
       });
       text(review.title, { size: 19, weight: 'Bold' });
       text('Reviewed at: ' + dateTime(review.at));
-      if (review.reviewer) text('Reviewer: ' + review.reviewer);
+      text('Reviewer: ' + (review.reviewer || 'Unavailable'));
       if (details) text('Priority: ' + details.priority + '  |  Classification: ' + details.classification);
 
       section('Decision reason');
@@ -133,11 +133,14 @@ export async function createReviewPdf(reviews, filters = { decision: '', from: '
         text('Draft mode: ' + (draft.mode === 'mock' ? 'Local mock' : 'LLM-assisted') + '  |  Draft ID: ' + draft.id);
         for (const fact of draft.rationale) text(fact.alertId + ': ' + fact.text);
         text('Review focus: playbook step ' + draft.focusStep);
+      } else if (review.draftId) {
+        section('Draft rationale');
+        text('Draft ID: ' + review.draftId);
       }
 
       section('Alert evidence');
       if (!details) {
-        text('The original message was unavailable for this older review.');
+        text('Original alert evidence unavailable for this older review.');
         continue;
       }
       text(details.summary);
