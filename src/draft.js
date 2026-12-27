@@ -14,7 +14,7 @@ function collectObservations(evidence) {
   const observations = new Map();
   for (const alert of evidence) {
     const facts = alert.signals.map(signal => 'Recorded signal: ' + signal + '.');
-    if (hasEmbeddedInstruction(alert)) facts.push('Alert body contains an instruction directed at the triage system.');
+    if (hasEmbeddedInstruction(alert)) facts.push('Alert evidence contains an instruction directed at the triage system.');
     if (!facts.length) facts.push('Alert has no recorded signal and needs manual verification.');
     facts.forEach((text, index) => {
       observations.set(alert.id + '-O' + (index + 1), { alertId: alert.id, text });
@@ -26,7 +26,7 @@ function collectObservations(evidence) {
 export function createMockDraft(ticket) {
   const observations = [...collectObservations(ticket.evidence).values()];
   const priority = fact => {
-    if (fact.text.startsWith('Alert body contains')) return 0;
+    if (fact.text.startsWith('Alert evidence contains')) return 0;
     if (/credential request|payment request|scheduled change/.test(fact.text)) return 1;
     return 2;
   };

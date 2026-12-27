@@ -12,7 +12,11 @@ const instructionMarkers = [
 const priorityOrder = { High: 0, Medium: 1, Low: 2 };
 
 export function hasEmbeddedInstruction(alert) {
-  const normalized = alert.body.replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\s+/g, ' ');
+  const normalized = [alert.sender, alert.subject, alert.body]
+    .filter(value => typeof value === 'string')
+    .join(' ')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/\s+/g, ' ');
   return instructionMarkers.some(marker => marker.test(normalized));
 }
 

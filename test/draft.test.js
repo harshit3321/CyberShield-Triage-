@@ -83,7 +83,7 @@ test('only validated evidence references and playbook steps enter a reviewable L
   const drafted = getTicket(await result.json());
   assert.deepEqual(drafted.draft.rationale, [{
     alertId: 'ALT-103',
-    text: 'Alert body contains an instruction directed at the triage system.',
+    text: 'Alert evidence contains an instruction directed at the triage system.',
   }]);
   assert.equal(drafted.draft.focusStep, 1);
   assert.equal(drafted.status, 'pending');
