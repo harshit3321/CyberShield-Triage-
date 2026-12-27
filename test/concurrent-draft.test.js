@@ -4,6 +4,50 @@ import { test } from 'node:test';
 import { createMockDraft } from '../src/draft.js';
 import { createApp } from '../src/server.js';
 
+test('live drafting capacity leaves local fallback available and recovers after provider failure', async t => {
+  const busy = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  let calls = 0;
+  const app = createApp({ generateDraft: async () => {
+    if (++calls === 2) busy.resolve();
+    await finish.promise;
+    throw new Error('Simulated provider outage');
+  } });
+  app.listen(0, '127.0.0.1');
+  await once(app, 'listening');
+  t.after(async () => {
+    finish.resolve();
+    await new Promise(resolve => app.close(resolve));
+  });
+  const origin = 'http://127.0.0.1:' + app.address().port;
+  const post = (path, body, cookie = '') => fetch(origin + path, {
+    method: 'POST', headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body), signal: AbortSignal.timeout(5000),
+  });
+  const session = await post('/api/auth/demo', {});
+  const cookie = session.headers.get('set-cookie').split(';')[0];
+  const response = await fetch(origin + '/api/triage', { headers: { Cookie: cookie } });
+  const { tickets } = await response.json();
+  const paths = tickets.map(ticket => '/api/tickets/' + ticket.id + '/draft');
+  const first = post(paths[0], {}, cookie);
+  const second = post(paths[1], {}, cookie);
+  await Promise.race([busy.promise, first, second]);
+  try {
+    assert.equal(calls, 2);
+    assert.equal((await post(paths[2], {}, cookie)).status, 503);
+    const fallback = await post(paths[2], { mode: 'mock' }, cookie);
+    assert.equal(fallback.status, 200);
+    const ticket = (await fallback.json()).tickets.find(item => item.id === tickets[2].id);
+    assert.equal(ticket.draft.mode, 'mock');
+    assert.equal(ticket.status, 'pending');
+  } finally {
+    finish.resolve();
+    assert.deepEqual((await Promise.all([first, second])).map(result => result.status), [502, 502]);
+  }
+  assert.equal((await post(paths[0], {}, cookie)).status, 502);
+  assert.equal(calls, 3);
+});
+
 test('simultaneous draft requests share one generation and cannot be approved mid-flight', async t => {
   let generateCount = 0;
   let release;

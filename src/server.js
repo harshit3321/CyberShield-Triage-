@@ -31,6 +31,7 @@ const authPaths = new Set(['/api/auth/demo', '/api/auth/login', '/api/auth/regis
 const statuses = new Map([['approve', 'approved'], ['reject', 'rejected']]);
 const draftIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const maxJsonBytes = 16_384;
+const maxConcurrentLiveDrafts = 2;
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
 function reply(response, status, value) {
@@ -83,6 +84,7 @@ export function createApp({ generateDraft = createDraftGenerator(), databasePath
   const auth = createAuth(store, Boolean(publicUrl));
   const generations = new Map();
   const liveDrafts = Boolean(generateDraft);
+  let activeLiveDrafts = 0;
 
   async function handle(request, response) {
     const host = request.headers.host;
@@ -240,12 +242,19 @@ export function createApp({ generateDraft = createDraftGenerator(), databasePath
         return reply(response, 409, { error: 'Another draft is already being generated. Wait for it to finish, then refresh the ticket.' });
       }
       if (!pendingDraft) {
+        if (!mock && activeLiveDrafts >= maxConcurrentLiveDrafts) {
+          return reply(response, 503, { error: 'Live drafting is busy. Retry shortly or generate a local mock draft.' });
+        }
+        if (!mock) activeLiveDrafts++;
         const completion = Promise.resolve()
           .then(() => mock ? createMockDraft(ticket) : generateDraft(ticket))
           .then(draft => store.saveTicket(account.id, revision, {
             ...ticket, draft: { ...draft, id: randomUUID(), mode: mock ? 'mock' : 'live' },
           }))
-          .finally(() => generations.delete(revision));
+          .finally(() => {
+            generations.delete(revision);
+            if (!mock) activeLiveDrafts--;
+          });
         pendingDraft = { mock, completion };
         generations.set(revision, pendingDraft);
       }
