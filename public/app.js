@@ -32,7 +32,12 @@ let selectedId;
 async function request(path, options) {
   const response = await fetch(path, options);
   const data = await response.json();
-  if (response.status === 401) location.replace('/login');
+  if (response.status === 401) {
+    location.replace('/login?reason=expired');
+    const error = new Error(data.error || 'Your session expired. Sign in again.');
+    error.status = 401;
+    throw error;
+  }
   if (!response.ok) {
     const error = new Error(data.error);
     error.status = response.status;

@@ -331,3 +331,39 @@ test('failed registration preserves email, clears password, and successful login
   assert.deepEqual(redirects, ['/']);
   assert.equal(loginDom.message.hidden, true);
 });
+
+test('expired session shows clear message while ordinary sign-out stays neutral and never replays reviews', async () => {
+  const expiredDom = createSignInDom();
+  await initSignIn({
+    doc: expiredDom.doc,
+    loc: { pathname: '/login', search: '?reason=expired', replace() {} },
+    fetchFn: async () => jsonResponse(200, { draftMode: 'mock', googleAvailable: false }),
+  });
+  assert.equal(expiredDom.message.hidden, false);
+  assert.equal(expiredDom.message.textContent, 'Your session expired. Sign in again.');
+  assert.equal(expiredDom.message.getAttribute('role'), 'alert');
+  assert.equal(expiredDom.message.getAttribute('aria-live'), 'assertive');
+  assert.equal(expiredDom.message.classList.contains('error'), true);
+
+  const expiredEmailDom = createSignInDom();
+  await initSignIn({
+    doc: expiredEmailDom.doc,
+    loc: { pathname: '/login/email', search: '?reason=expired', replace() {} },
+    fetchFn: async () => jsonResponse(200, { draftMode: 'mock', googleAvailable: false }),
+  });
+  assert.equal(expiredEmailDom.message.textContent, 'Your session expired. Sign in again.');
+
+  const signOutDom = createSignInDom();
+  await initSignIn({
+    doc: signOutDom.doc,
+    loc: { pathname: '/login', search: '', replace() {} },
+    fetchFn: async () => jsonResponse(200, { draftMode: 'mock', googleAvailable: false }),
+  });
+  assert.equal(signOutDom.message.hidden, true);
+  assert.equal(signOutDom.message.textContent, '');
+
+  const appSource = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.match(appSource, /if \(response\.status === 401\) \{\r?\n\s*location\.replace\('\/login\?reason=expired'\);/);
+  assert.match(appSource, /await post\('\/api\/auth\/logout'\);\r?\n\s*location\.replace\('\/login'\);/);
+  assert.doesNotMatch(appSource, /localStorage|sessionStorage/);
+});

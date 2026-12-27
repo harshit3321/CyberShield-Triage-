@@ -102,8 +102,12 @@ export async function initSignIn({
   const mock = options.draftMode === 'mock';
   const mode = mock ? '<span class="mode-pill">Mock demo mode</span>' : '';
 
+  const params = new URLSearchParams(loc.search);
+  const expired = params.get('reason') === 'expired';
+
   if (path === '/login/email' || path === '/register') {
     panel.innerHTML = emailForm(path === '/register');
+    if (expired) showMessage('Your session expired. Sign in again.', 'error');
   } else if (path === '/login/google') {
     panel.innerHTML = `
       ${back}<h2 id="signin-title">Sign in with Google</h2>
@@ -111,8 +115,8 @@ export async function initSignIn({
         ? '<p>Continue to Google to verify your account.</p><a class="primary signin-action" href="/auth/google/start">Continue to Google</a>'
         : '<p>Google sign-in needs OAuth credentials configured on this server.</p><a class="secondary signin-action" href="/login/email">Use email sign-in</a>'}
     `;
-    if (new URLSearchParams(loc.search).has('error')) {
-      showMessage('Google sign-in could not be completed. Check the setup or choose another sign-in method.');
+    if (params.has('error')) {
+      showMessage('Google sign-in could not be completed. Check the setup or choose another sign-in method.', 'error');
     }
   } else {
     panel.innerHTML = `
@@ -126,6 +130,7 @@ export async function initSignIn({
         <a class="secondary signin-action" href="/login/google">Sign in with Google</a>
       </div>
     `;
+    if (expired) showMessage('Your session expired. Sign in again.', 'error');
   }
 
   const emailInput = doc.getElementById('signin-email');
