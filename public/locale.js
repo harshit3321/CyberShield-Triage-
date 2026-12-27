@@ -2,6 +2,7 @@ const hindi = Object.fromEntries([
   ['Incident triage', 'साइबर घटनाओं की प्राथमिक जाँच'],
   ['Review the evidence, draft a response, and record your decision.', 'साक्ष्य देखें, जवाब का मसौदा बनाएँ और अपना निर्णय दर्ज करें।'],
   ['Sign out', 'साइन आउट'], ['Reset demo alerts', 'डेमो अलर्ट रीसेट करें'],
+  ['Focus view', 'केंद्रित दृश्य'], ['Case map', 'मामले का नक्शा'],
   ['Review history', 'समीक्षा इतिहास'], ['Check a message', 'संदेश जाँचें'],
   ['Triage totals', 'जाँच का सारांश'], ['Incident queue', 'घटनाओं की सूची'],
   ['Clear filters', 'फ़िल्टर हटाएँ'], ['Refresh queue', 'सूची ताज़ा करें'], ['Next pending', 'अगला लंबित टिकट'],

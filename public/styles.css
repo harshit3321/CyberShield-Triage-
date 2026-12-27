@@ -272,3 +272,43 @@ dialog::backdrop { background: #060817bc; }
   .project { display: none; }
   .signin-options { grid-template-columns: 1fr; }
 }
+
+/* A case route connects evidence, guidance and the recorded human decision. */
+.case-map {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: #18253a; padding: 20px clamp(12px, 3vw, 30px);
+  border-bottom: 1px solid #40536c;
+}
+.map-stop {
+  position: relative; display: grid; align-content: start; gap: 5px;
+  min-width: 0; color: #ecf6ff; text-decoration: none; padding: 0 6px;
+  --signal: #a4caff;
+}
+.map-stop:not(:last-child)::before {
+  content: ''; position: absolute; height: 2px; top: 7px; left: 14px; right: -7px;
+  background: #76899f;
+}
+.map-stop i {
+  position: relative; width: 16px; height: 16px; border: 3px solid var(--signal);
+  background: #18253a; border-radius: 50%; margin-bottom: 5px;
+}
+.map-stop.solution { --signal: #8ce3e4; }
+.map-stop.draft { --signal: #b6acff; }
+.map-stop.pending { --signal: #ffc88c; }
+.map-stop.complete { --signal: #9ee2b8; }
+.map-stop.complete i { background: var(--signal); }
+.map-stop span { font-size: .8rem; color: #c8d4e6; }
+.map-stop strong { overflow-wrap: anywhere; font-size: clamp(.86rem, 1.4vw, 1.1rem); }
+.map-stop:hover strong { text-decoration: underline; }
+.detail-header {
+  background: radial-gradient(ellipse at 100% 0%, #354967, transparent 65%), #182037;
+}
+.detail-header h2 { font-family: Georgia, 'Nirmala UI', serif; font-weight: 500; font-size: clamp(1.85rem, 4vw, 3rem); }
+.case-focus .queue, .case-focus .metrics { display: none; }
+.case-focus .workspace { grid-template-columns: minmax(0, 1fr); max-width: 1000px; margin-inline: auto; }
+#focus-case[aria-pressed=true] { background: #a4caff; color: #102033; }
+.detail .section:target { outline: 2px solid #a4caff; outline-offset: 2px; }
+@media (max-width: 540px) {
+  .case-map { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 0; }
+  .map-stop:nth-child(2)::before { display: none; }
+}

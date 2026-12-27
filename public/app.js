@@ -125,6 +125,7 @@ function render() {
   `;
 
   metrics.hidden = false;
+  byId('focus-case').hidden = false;
   reset.hidden = false;
   signout.hidden = false;
   addAlert.hidden = false;
@@ -155,6 +156,24 @@ function solutionSection({ playbook, draft }) {
     </section>`;
 }
 
+byId('focus-case').addEventListener('click', event => {
+  const active = document.body.classList.toggle('case-focus');
+  event.currentTarget.setAttribute('aria-pressed', String(active));
+  if (active) byId('incident-title')?.focus();
+});
+
+function caseMap(ticket) {
+  const stages = [
+    ['evidence-panel', 'Alert evidence', ticket.evidence.length, 'evidence'],
+    ['solution-panel', 'Solution', ticket.playbook.id, 'solution'],
+    ['draft-panel', 'Ticket draft', ticket.draft ? t(ticket.draft.mode === 'mock' ? 'Mock draft' : 'LLM-assisted') : t('Ready to draft'), 'draft'],
+    ['human-panel', 'Human review', t(statusLabels[ticket.status]), ticket.review ? 'complete' : 'pending'],
+  ];
+  return `<nav class="case-map" id="case-map" aria-label="${t('Case map')}">
+    ${stages.map(([id, label, value, state]) => `<a class="map-stop ${state}" href="#${id}"><i aria-hidden="true"></i><span>${t(label)}</span><strong>${escape(String(value))}</strong></a>`).join('')}
+  </nav>`;
+}
+
 function ticketDetail(ticket) {
   return `
     <header class="detail-header">
@@ -173,8 +192,9 @@ function ticketDetail(ticket) {
       </div>
       <p>${escape(t(ticket.summary))}</p>
     </header>
+    ${caseMap(ticket)}
     <div class="detail-body">
-      <section class="section">
+      <section class="section" id="evidence-panel" tabindex="-1">
         <h3>${t('Alert evidence')} <span class="count">${ticket.evidence.length}</span></h3>
         <div class="signals">${ticket.signals.map(signal => '<span>' + escape(t(signal)) + '</span>').join('')}</div>
         ${ticket.flagged ? '<p class="flag">' + t('Embedded instruction detected. The input cannot change ticket status or trigger an action.') + '</p>' : ''}
@@ -188,7 +208,7 @@ function ticketDetail(ticket) {
       </section>
       ${draftSection(ticket)}
       ${solutionSection(ticket)}
-      <section class="section review">
+      <section class="section review" id="human-panel" tabindex="-1">
         <h3>${t('Human review')}</h3>
         ${ticket.review ? `
           <p class="decision" tabindex="-1">${t('Decision recorded')} ${dateFormat.format(new Date(ticket.review.at))} UTC.</p>
@@ -616,6 +636,7 @@ detail.addEventListener('click', async event => {
     const ticket = snapshot.tickets.find(item => item.id === ticketId);
     byId('draft-panel').outerHTML = draftSection(ticket);
     byId('solution-panel').outerHTML = solutionSection(ticket);
+    byId('case-map').outerHTML = caseMap(ticket);
     byId('draft-title').focus({ preventScroll: true });
   } catch (error) {
     if (error.status === 409) {
