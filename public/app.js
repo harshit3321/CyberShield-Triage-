@@ -2,6 +2,7 @@ import { evidenceLinkDestinations } from './link-evidence.js';
 import { recommendedStep } from './response-guidance.js';
 import { getLanguage, initLanguage, t } from './locale.js';
 import { readScreenshot } from './screenshot-ocr.js';
+import { createMessageSubmission } from './intake-submission.js';
 
 initLanguage();
 
@@ -529,8 +530,20 @@ addAlert.addEventListener('click', () => {
 });
 byId('close-alert').addEventListener('click', () => alertDialog.close());
 
+const messageSubmission = createMessageSubmission((input, key) => request('/api/alerts', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+  body: JSON.stringify(input),
+}));
+let submittingMessage = false;
+alertDialog.addEventListener('cancel', event => {
+  if (submittingMessage) event.preventDefault();
+});
+
 alertForm.addEventListener('submit', async event => {
   event.preventDefault();
+  if (submittingMessage) return;
+  const input = Object.fromEntries(new FormData(alertForm));
   const feedback = byId('alert-feedback');
   feedback.hidden = true;
   if (alertForm.elements.body.value.length > alertForm.elements.body.maxLength) {
@@ -538,9 +551,11 @@ alertForm.addEventListener('submit', async event => {
     feedback.hidden = false;
     return;
   }
+  submittingMessage = true;
   setLocked(true);
+  for (const field of alertForm.querySelectorAll('input, textarea')) field.disabled = true;
   try {
-    snapshot = await post('/api/alerts', Object.fromEntries(new FormData(alertForm)));
+    snapshot = await messageSubmission.submit(input);
     selectedId = snapshot.selectedId;
     resetFilters();
     alertForm.reset();
@@ -548,12 +563,14 @@ alertForm.addEventListener('submit', async event => {
     syncChannel();
     alertDialog.close();
     render();
-    announce('Message analyzed. A review ticket is ready.');
+    announce(snapshot.deduplicated ? 'Previous submission recovered. The saved ticket is open.' : 'Message analyzed. A review ticket is ready.');
     byId('incident-title').focus();
   } catch (error) {
-    feedback.textContent = t(error.message);
+    feedback.textContent = t(error.status ? error.message : 'The result could not be confirmed. Retry with the same details to recover your ticket.');
     feedback.hidden = false;
   } finally {
+    submittingMessage = false;
+    for (const field of alertForm.querySelectorAll('input, textarea')) field.disabled = false;
     setLocked(false);
     syncChannel();
   }
