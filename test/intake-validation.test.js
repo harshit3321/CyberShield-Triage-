@@ -29,6 +29,15 @@ test('Email and SMS intake validate at the API before creating tickets', async t
   const email = { channel: 'email', sender: 'billing@example.invalid', subject: 'Account update', body: 'Update details.' };
   const sms = { channel: 'sms', sender: 'Parcel Desk', body: 'Your parcel arrived.' };
   const initialQueue = await readQueue();
+  const regionResponse = await fetch(origin + '/api/phone-regions');
+  assert.equal(regionResponse.status, 200);
+  const { regions } = await regionResponse.json();
+  assert.ok(Object.keys(regions).length > 230);
+  assert.equal(regions.IN, '91');
+  assert.equal(regions.GB, '44');
+  assert.equal(regions.US, regions.CA);
+  assert.equal(regions.BR, '55');
+  assert.equal(regions.ZA, '27');
   const submitRaw = body => fetch(origin + '/api/alerts', {
     method: 'POST', headers: { ...jsonHeaders, Cookie: cookie }, body,
   });
@@ -89,4 +98,37 @@ test('Email and SMS intake validate at the API before creating tickets', async t
 
   const saved = (await readQueue()).filter(ticket => ticket.custom);
   assert.deepEqual(saved.map(ticket => ticket.channel).sort(), ['email', 'sms']);
+
+  for (const input of [
+    { ...sms, smsCountry: 'ZZ', sender: '07700 900123' },
+    { ...sms, smsCountry: 'GB', sender: '+91 98765 43210' },
+    { ...sms, smsCountry: 'IN', sender: 'Parcel Desk' },
+    { ...sms, smsCountry: 'IN', sender: '123' },
+  ]) assert.equal((await submit(input)).status, 400);
+  assert.equal((await readQueue()).filter(ticket => ticket.custom).length, 2);
+
+  const normalized = await submit({ ...sms, smsCountry: 'GB', sender: '07700 900123' });
+  assert.equal(normalized.status, 201);
+  const { tickets, selectedId } = await normalized.json();
+  assert.equal(tickets.find(ticket => ticket.id === selectedId).evidence[0].sender, '+447700900123');
+});
+
+test('OCR runtime assets are served locally with worker-specific WebAssembly permission', async t => {
+  const app = createApp({ generateDraft: null });
+  app.listen(0, '127.0.0.1');
+  await once(app, 'listening');
+  t.after(() => new Promise(resolve => app.close(resolve)));
+  const origin = 'http://127.0.0.1:' + app.address().port;
+  for (const [asset, type] of [
+    ['/ocr/tesseract.esm.min.js', 'text/javascript'], ['/ocr/worker.min.js', 'text/javascript'],
+    ['/ocr/tesseract-core-lstm.wasm.js', 'text/javascript'], ['/ocr/eng.traineddata.gz', 'application/gzip'],
+    ['/ocr/hin.traineddata.gz', 'application/gzip'],
+  ]) {
+    const response = await fetch(origin + asset);
+    assert.equal(response.status, 200, asset);
+    assert.equal(response.headers.get('content-type'), type);
+    assert.equal(response.headers.get('content-security-policy').includes('wasm-unsafe-eval'), asset.endsWith('/worker.min.js'));
+    assert.ok((await response.arrayBuffer()).byteLength > 0, asset);
+  }
+  assert.equal((await fetch(origin + '/ocr/package.json')).status, 404);
 });

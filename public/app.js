@@ -1,4 +1,9 @@
 import { evidenceLinkDestinations } from './link-evidence.js';
+import { recommendedStep } from './response-guidance.js';
+import { getLanguage, initLanguage, t } from './locale.js';
+import { readScreenshot } from './screenshot-ocr.js';
+
+initLanguage();
 
 const byId = id => document.getElementById(id);
 const metrics = byId('metrics');
@@ -22,9 +27,10 @@ const escape = value => String(value).replace(/[&<>"']/g, character => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[character]);
 const statusLabels = { pending: 'Awaiting review', approved: 'Approved', rejected: 'Rejected' };
-const dateFormat = new Intl.DateTimeFormat('en-GB', {
+const formatDate = () => new Intl.DateTimeFormat(getLanguage() === 'hi' ? 'hi-IN' : 'en-GB', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC',
 });
+let dateFormat = formatDate();
 
 let snapshot;
 let selectedId;
@@ -42,7 +48,7 @@ async function request(path, options) {
 }
 
 function announce(value = '', error = false) {
-  message.textContent = value;
+  message.textContent = t(value);
   message.hidden = !value;
   message.classList.toggle('error', error);
 }
@@ -80,17 +86,17 @@ function renderQueue(refreshDetail = false) {
   list.innerHTML = visible.length ? visible.map(ticket => `
     <button type="button" class="incident" data-id="${escape(ticket.id)}" aria-pressed="${ticket.id === selectedId}">
       <span class="incident-top"><span class="ticket-code">${escape(ticket.ticketId)}</span>
-        <span class="priority ${ticket.priority.toLowerCase()}">${ticket.priority}</span></span>
+        <span class="priority ${ticket.priority.toLowerCase()}">${t(ticket.priority)}</span></span>
       <strong>${escape(ticket.title)}</strong>
-      <span class="incident-meta">${ticket.custom ? ticket.channel === 'email' ? 'Email' : 'SMS' : ticket.evidence.length + ' sample ' + (ticket.evidence.length === 1 ? 'alert' : 'alerts')} <span aria-hidden="true">·</span> ${statusLabels[ticket.status]}</span>
+      <span class="incident-meta">${ticket.custom ? t(ticket.channel === 'email' ? 'Email' : 'SMS') : ticket.evidence.length + ' ' + t(ticket.evidence.length === 1 ? 'sample alert' : 'sample alerts')} <span aria-hidden="true">·</span> ${t(statusLabels[ticket.status])}</span>
     </button>
-  `).join('') : '<p class="empty">No tickets match your search and filters.</p>';
-  const count = `${visible.length} of ${snapshot.tickets.length} tickets`;
+  `).join('') : '<p class="empty">' + t('No tickets match your search and filters.') + '</p>';
+  const count = getLanguage() === 'hi' ? `${snapshot.tickets.length} में से ${visible.length} टिकट` : `${visible.length} of ${snapshot.tickets.length} tickets`;
   if (byId('ticket-count').textContent !== count) byId('ticket-count').textContent = count;
   clearFilters.hidden = !search.value && [priority, status, channel].every(control => control.value === 'all');
 
   if (refreshDetail || selectedId !== previousId) {
-    detail.innerHTML = selected ? ticketDetail(selected) : '<p class="empty">Clear or adjust the filters to see a ticket.</p>';
+    detail.innerHTML = selected ? ticketDetail(selected) : '<p class="empty">' + t('Clear or adjust the filters to see a ticket.') + '</p>';
   }
 }
 
@@ -98,23 +104,23 @@ function render() {
   const { tickets, permissions } = snapshot;
   const mock = snapshot.draftMode === 'mock';
   byId('mode-banner').innerHTML = mock
-    ? '<strong>Mock demo mode</strong><span>Rule-based drafting</span>'
-    : '<strong>OpenAI enabled</strong><span>For bundled sample alerts</span>';
+    ? `<strong>${t('Mock demo mode')}</strong><span>${t('Rule-based drafting')}</span>`
+    : `<strong>${t('OpenAI enabled')}</strong><span>${t('For bundled sample alerts')}</span>`;
   byId('mode-banner').hidden = false;
-  byId('reviewer').textContent = snapshot.reviewer.name;
+  byId('reviewer').textContent = snapshot.reviewer.method === 'Demo' ? t(snapshot.reviewer.name) : snapshot.reviewer.name;
 
   metrics.innerHTML = [
     ['Incident groups', tickets.length],
     ['Awaiting review', tickets.filter(ticket => ticket.status === 'pending').length],
     ['High priority pending', tickets.filter(ticket => ticket.status === 'pending' && ticket.priority === 'High').length],
     ['Reviewed', tickets.filter(ticket => ticket.status !== 'pending').length],
-  ].map(([label, count]) => '<div><strong>' + count + '</strong><span>' + label + '</span></div>').join('');
+  ].map(([label, count]) => '<div><strong>' + count + '</strong><span>' + t(label) + '</span></div>').join('');
 
   renderQueue(true);
 
   byId('permissions').innerHTML = `
-    <h3>Available to the agent</h3><ul>${permissions.allowed.map(item => '<li>' + escape(item) + '</li>').join('')}</ul>
-    <h3>Outside agent permissions</h3><ul>${permissions.unavailable.map(item => '<li>' + escape(item) + '</li>').join('')}</ul>
+    <h3>${t('Available to the agent')}</h3><ul>${permissions.allowed.map(item => '<li>' + escape(t(item)) + '</li>').join('')}</ul>
+    <h3>${t('Outside agent permissions')}</h3><ul>${permissions.unavailable.map(item => '<li>' + escape(t(item)) + '</li>').join('')}</ul>
   `;
 
   metrics.hidden = false;
@@ -129,62 +135,71 @@ function alertLinkEvidence(alert) {
   const hosts = evidenceLinkDestinations(alert);
   if (!hosts.length) return '';
 
-  return `<p>Link hosts in this message</p><ul class="link-destinations">${hosts.map(host => `<li><code>${escape(host)}</code></li>`).join('')}</ul>`;
+  return `<p>${t('Link hosts in this message')}</p><ul class="link-destinations">${hosts.map(host => `<li><code>${escape(host)}</code></li>`).join('')}</ul>`;
+}
+
+function solutionSection({ playbook, draft }) {
+  const guidance = recommendedStep(playbook, draft, t);
+  return `
+    <section class="section playbook" id="solution-panel" aria-labelledby="solution-title">
+      <h3 id="solution-title">${t('Solution')}</h3>
+      <p>${t('Playbook guidance for the reviewer to follow manually.')}</p>
+      ${guidance ? `<p class="note"><strong>${t('Recommended action')}</strong><br>${escape(guidance)}</p>` : ''}
+      <h4>${t('Response steps')}</h4>
+      <ol>${playbook.steps.map(step => '<li>' + escape(t(step)) + '</li>').join('')}</ol>
+      <div class="playbook-title"><span class="ticket-code">${escape(playbook.id)}</span> <strong>${escape(t(playbook.title))}</strong></div>
+      ${playbook.source.url
+        ? '<a href="' + escape(playbook.source.url) + '" target="_blank" rel="noopener noreferrer">' + escape(t(playbook.source.label)) + '</a>'
+        : '<span class="source-label">' + escape(t(playbook.source.label)) + '</span>'}
+    </section>`;
 }
 
 function ticketDetail(ticket) {
-  const { playbook } = ticket;
   return `
     <header class="detail-header">
-      <div class="detail-top"><span class="ticket-code">${escape(ticket.ticketId)} / Review ticket</span>
+      <div class="detail-top"><span class="ticket-code">${escape(ticket.ticketId)} / ${t('Review ticket')}</span>
         <div class="ticket-actions">
-          <span class="review-status ${ticket.status}">${statusLabels[ticket.status]}</span>
-          <a class="secondary report-link" href="/api/tickets/${escape(ticket.id)}/report.txt" download>Download report</a>
-          <a class="secondary report-link" href="/api/tickets/${escape(ticket.id)}/report.pdf" download>Download PDF</a>
+          <span class="review-status ${ticket.status}">${t(statusLabels[ticket.status])}</span>
+          <a class="secondary report-link" href="#solution-panel">${t('View solution')}</a>
+          <a class="secondary report-link" href="/api/tickets/${escape(ticket.id)}/report.txt" download>${t('Download report')}</a>
+          <a class="secondary report-link" href="/api/tickets/${escape(ticket.id)}/report.pdf" download>${t('Download PDF')}</a>
         </div>
       </div>
       <h2 id="incident-title" tabindex="-1">${escape(ticket.title)}</h2>
       <div class="classification">
-        <span class="priority ${ticket.priority.toLowerCase()}">${ticket.priority} priority</span>
-        <span>${escape(ticket.classification)}</span>
+        <span class="priority ${ticket.priority.toLowerCase()}">${t('Priority')} · ${t(ticket.priority)}</span>
+        <span>${escape(t(ticket.classification))}</span>
       </div>
-      <p>${escape(ticket.summary)}</p>
+      <p>${escape(t(ticket.summary))}</p>
     </header>
     <div class="detail-body">
       <section class="section">
-        <h3>Alert evidence <span class="count">${ticket.evidence.length}</span></h3>
-        <div class="signals">${ticket.signals.map(signal => '<span>' + escape(signal) + '</span>').join('')}</div>
-        ${ticket.flagged ? '<p class="flag">Embedded instruction detected. The input cannot change ticket status or trigger an action.</p>' : ''}
+        <h3>${t('Alert evidence')} <span class="count">${ticket.evidence.length}</span></h3>
+        <div class="signals">${ticket.signals.map(signal => '<span>' + escape(t(signal)) + '</span>').join('')}</div>
+        ${ticket.flagged ? '<p class="flag">' + t('Embedded instruction detected. The input cannot change ticket status or trigger an action.') + '</p>' : ''}
         <div class="evidence">${ticket.evidence.map(alert => `
           <details>
-            <summary><span>${escape(alert.id)} <span class="evidence-source">${escape(alert.source)}</span></span></summary>
+            <summary><span>${escape(alert.id)} <span class="evidence-source">${escape(t(alert.source))}</span></span></summary>
             <div class="raw"><p>${escape(alert.sender)} · ${dateFormat.format(new Date(alert.receivedAt))} UTC</p>
               ${alertLinkEvidence(alert)}
               <blockquote>${escape(alert.body)}</blockquote></div>
           </details>`).join('')}</div>
       </section>
       ${draftSection(ticket)}
-      <section class="section playbook">
-        <h3>Response playbook</h3>
-        <div class="playbook-title"><span class="ticket-code">${escape(playbook.id)}</span> <strong>${escape(playbook.title)}</strong></div>
-        <ol>${playbook.steps.map(step => '<li>' + escape(step) + '</li>').join('')}</ol>
-        ${playbook.source.url
-          ? '<a href="' + escape(playbook.source.url) + '" target="_blank" rel="noopener noreferrer">' + escape(playbook.source.label) + '</a>'
-          : '<span class="source-label">' + escape(playbook.source.label) + '</span>'}
-      </section>
+      ${solutionSection(ticket)}
       <section class="section review">
-        <h3>Human review</h3>
+        <h3>${t('Human review')}</h3>
         ${ticket.review ? `
-          <p class="decision" tabindex="-1">Decision recorded ${dateFormat.format(new Date(ticket.review.at))} UTC.</p>
+          <p class="decision" tabindex="-1">${t('Decision recorded')} ${dateFormat.format(new Date(ticket.review.at))} UTC.</p>
           ${ticket.review.note ? '<p class="note">' + escape(ticket.review.note) + '</p>' : ''}
         ` : `
-          <p>Record a decision on this local ticket. Approval only updates the ticket status.</p>
+          <p>${t('Record a decision on this local ticket. Approval only updates the ticket status.')}</p>
           <form id="review-form">
-            <label for="review-note">Decision reason <span>(optional)</span></label>
-            <textarea id="review-note" name="note" maxlength="500" rows="2" placeholder="Explain why you approved or rejected this ticket"></textarea>
+            <label for="review-note">${t('Decision reason')} <span>${t('(optional)')}</span></label>
+            <textarea id="review-note" name="note" maxlength="500" rows="2" placeholder="${t('Explain why you approved or rejected this ticket')}"></textarea>
             <div class="actions">
-              <button type="submit" name="decision" value="approve" class="primary">Approve ticket</button>
-              <button type="submit" name="decision" value="reject" class="secondary">Reject ticket</button>
+              <button type="submit" name="decision" value="approve" class="primary">${t('Approve ticket')}</button>
+              <button type="submit" name="decision" value="reject" class="secondary">${t('Reject ticket')}</button>
             </div>
           </form>
         `}
@@ -194,27 +209,27 @@ function ticketDetail(ticket) {
 }
 
 function draftSection(ticket) {
-  const { draft, playbook } = ticket;
+  const { draft } = ticket;
   const mock = ticket.custom || snapshot.draftMode === 'mock';
   const draftLabel = draft ? draft.mode === 'mock' ? 'Mock draft' : 'LLM-assisted' : 'Ready to draft';
   const draftContent = draft ? `
-    <p><strong>Evidence rationale</strong></p>
+    <p><strong>${t('Evidence rationale')}</strong></p>
     <ul>${draft.rationale.map(fact => `
-      <li><span class="ticket-code">${escape(fact.alertId)}</span> ${escape(fact.text)}</li>
+      <li><span class="ticket-code">${escape(fact.alertId)}</span> ${escape(fact.text.startsWith('Recorded signal: ')
+        ? t('Recorded signal') + ': ' + t(fact.text.slice('Recorded signal: '.length, -1)) + '.'
+        : t(fact.text))}</li>
     `).join('')}</ul>
-    <p><strong>Review focus</strong> <span class="ticket-code">${escape(playbook.id)} / Step ${draft.focusStep}</span></p>
-    <p>${escape(playbook.steps[draft.focusStep - 1])}</p>
   ` : '';
   const draftButton = !draft && ticket.status === 'pending'
-    ? `<p>${mock ? 'This draft uses local rules and the selected trusted playbook.' : 'Generating a draft sends this ticket’s synthetic evidence to OpenAI.'}</p>
-       <button type="button" class="secondary" id="generate-draft">${mock ? 'Generate mock draft' : 'Generate LLM draft'}</button>`
+    ? `<p>${t(mock ? 'This draft uses local rules and the selected trusted playbook.' : 'Generating a draft sends this ticket’s synthetic evidence to OpenAI.')}</p>
+       <button type="button" class="secondary" id="generate-draft">${t(mock ? 'Generate mock draft' : 'Generate LLM draft')}</button>`
     : '';
   return `
     <section class="section draft" id="draft-panel">
-      <h3 id="draft-title" tabindex="-1">Ticket draft <span class="count">${draftLabel}</span></h3>
+      <h3 id="draft-title" tabindex="-1">${t('Ticket draft')} <span class="count">${t(draftLabel)}</span></h3>
       ${draftContent}
       ${draftButton}
-      ${!draft && ticket.status !== 'pending' ? '<p>The reviewer used the rule-based ticket.</p>' : ''}
+      ${!draft && ticket.status !== 'pending' ? '<p>' + t('The reviewer used the rule-based ticket.') + '</p>' : ''}
       <p id="draft-feedback" role="status"></p>
     </section>
   `;
@@ -266,14 +281,14 @@ list.addEventListener('click', event => {
 nextPending.addEventListener('click', () => {
   const ticket = nextPendingTicket(getVisibleTickets());
   if (!ticket) return;
-  if (byId('review-note')?.value.trim() && !confirm('Leave this ticket and discard the unsaved review reason?')) return;
+  if (byId('review-note')?.value.trim() && !confirm(t('Leave this ticket and discard the unsaved review reason?'))) return;
   openTicket(ticket.id);
 });
 
 function setLocked(locked) {
   for (const button of document.querySelectorAll('button')) button.disabled = locked;
   if (!locked && snapshot) nextPending.disabled = !nextPendingTicket(getVisibleTickets());
-  for (const control of [search, priority, status, channel]) control.disabled = locked;
+  for (const control of [search, priority, status, channel, byId('site-language')]) control.disabled = locked;
   const note = byId('review-note');
   if (note) note.readOnly = locked;
 }
@@ -306,14 +321,14 @@ function renderHistory(rows) {
     <ul class="history-list">${rows.map(event => `
       <li>
         <div><span class="ticket-code">${escape(event.ticketId)}</span>
-          <span class="review-status ${event.decision === 'approve' ? 'approved' : 'rejected'}">${event.decision === 'approve' ? 'Approved' : 'Rejected'}</span></div>
+          <span class="review-status ${event.decision === 'approve' ? 'approved' : 'rejected'}">${t(event.decision === 'approve' ? 'Approved' : 'Rejected')}</span></div>
         <strong>${escape(event.title)}</strong>
-        <p>${escape(new Date(event.at).toISOString().replace('T', ' ').replace('Z', ' UTC'))}${event.draft ? ' · ' + (event.draft.mode === 'mock' ? 'Mock draft' : 'LLM-assisted draft') : ''}</p>
-        <p class="note"><strong>Reason</strong> ${escape(event.note || 'No reason recorded.')}</p>
+        <p>${escape(dateFormat.format(new Date(event.at)))} UTC${event.draft ? ' · ' + t(event.draft.mode === 'mock' ? 'Mock draft' : 'LLM-assisted draft') : ''}</p>
+        <p class="note"><strong>${t('Reason')}</strong> ${escape(event.note || t('No reason recorded.'))}</p>
         <a class="secondary report-link" href="/api/reviews/${escape(event.receiptId)}/receipt.pdf" download
-          aria-label="Download decision receipt PDF for ${escape(event.ticketId)}, receipt ${escape(event.receiptId)}">Decision receipt (PDF)</a>
+          aria-label="${t('Decision receipt (PDF)')} ${escape(event.ticketId)}, #${escape(event.receiptId)}">${t('Decision receipt (PDF)')}</a>
       </li>`).join('')}</ul>`
-    : '<p class="history-empty">No decisions match these filters.</p>';
+    : '<p class="history-empty">' + t('No decisions match these filters.') + '</p>';
 }
 
 async function loadHistory() {
@@ -323,7 +338,7 @@ async function loadHistory() {
   const to = fields.get('to');
   clearHistoryResults();
   if (from && to && from > to) {
-    historyFeedback.textContent = 'The start date must be on or before the end date.';
+    historyFeedback.textContent = t('The start date must be on or before the end date.');
     historyRecords.setAttribute('aria-busy', 'false');
     return;
   }
@@ -332,16 +347,16 @@ async function loadHistory() {
     if (fields.get(key)) query.set(key, fields.get(key));
   }
   const suffix = query.size ? '?' + query.toString() : '';
-  historyFeedback.textContent = 'Loading review history…';
+  historyFeedback.textContent = t('Loading review history…');
   historyRecords.setAttribute('aria-busy', 'true');
   try {
     const { reviews } = await request('/api/reviews' + suffix);
     if (requestId !== historyRequest) return;
     renderHistory(reviews);
     historyExport.href = '/api/reviews/export.pdf' + suffix;
-    historyFeedback.textContent = reviews.length + (reviews.length === 1 ? ' decision' : ' decisions') + ' shown.';
+    historyFeedback.textContent = getLanguage() === 'hi' ? reviews.length + ' निर्णय दिख रहे हैं।' : reviews.length + (reviews.length === 1 ? ' decision' : ' decisions') + ' shown.';
   } catch (error) {
-    if (requestId === historyRequest) historyFeedback.textContent = error.message;
+    if (requestId === historyRequest) historyFeedback.textContent = t(error.message);
   } finally {
     if (requestId === historyRequest) historyRecords.setAttribute('aria-busy', 'false');
   }
@@ -367,12 +382,126 @@ byId('clear-history-filters').addEventListener('click', () => {
 
 function syncChannel() {
   const sms = alertForm.elements.channel.value === 'sms';
+  byId('sms-region-fields').hidden = !sms;
+  byId('sms-region-fields').disabled = !sms;
+  if (sms && alertDialog.open) loadPhoneRegions();
   byId('subject-field').hidden = sms;
   byId('alert-subject').required = !sms;
   byId('alert-subject').disabled = sms;
-  byId('sender-label').textContent = sms ? 'Sender number or name' : 'Sender email';
+  byId('sender-label').textContent = t(sms ? 'Sender number or name' : 'Sender email');
   byId('alert-sender').placeholder = sms ? '+1 555 0100 or Delivery Service' : 'billing@example.com';
 }
+
+const countrySearch = byId('sms-country-search');
+const countrySelect = byId('sms-country');
+const countryStatus = byId('sms-country-status');
+let phoneRegions;
+let regionRequest;
+
+function renderPhoneRegions() {
+  if (!phoneRegions) return;
+  const language = getLanguage();
+  const names = new Intl.DisplayNames([language], { type: 'region' });
+  const englishNames = new Intl.DisplayNames(['en'], { type: 'region' });
+  const query = countrySearch.value.trim().toLowerCase();
+  const selected = countrySelect.value;
+  const rows = Object.entries(phoneRegions).map(([region, code]) => ({ region, code, name: names.of(region) }));
+  rows.sort((a, b) => a.name.localeCompare(b.name, language));
+  const results = rows.filter(({ region, code, name }) =>
+    [region, code, '+' + code, name, englishNames.of(region)].some(value => value.toLowerCase().includes(query)));
+  countrySelect.replaceChildren(new Option(t('No country selected'), ''), ...rows
+    .filter(row => row.region === selected || results.includes(row))
+    .map(({ region, code, name }) => new Option(name + ' (+' + code + ')', region)));
+  countrySelect.value = selected;
+  countryStatus.hidden = results.length > 0;
+  countryStatus.textContent = t('No countries match this search.');
+}
+
+function loadPhoneRegions() {
+  if (phoneRegions || regionRequest) return;
+  regionRequest = request('/api/phone-regions').then(data => {
+    phoneRegions = data.regions;
+    renderPhoneRegions();
+  }).catch(() => {
+    countryStatus.hidden = false;
+    countryStatus.textContent = t('Country codes could not load. Reopen the form to retry.');
+  }).finally(() => { regionRequest = undefined; });
+}
+
+countrySearch.addEventListener('input', renderPhoneRegions);
+const screenshotInput = byId('alert-screenshot');
+const screenshotButton = byId('read-screenshot');
+const screenshotStatus = byId('screenshot-status');
+let readingScreenshot = false;
+let screenshotRun = 0;
+
+alertDialog.addEventListener('close', () => {
+  screenshotRun++;
+  screenshotInput.value = '';
+  screenshotStatus.hidden = true;
+});
+
+screenshotButton.addEventListener('click', async () => {
+  if (readingScreenshot) return;
+  const file = screenshotInput.files[0];
+  screenshotStatus.hidden = false;
+  if (!file) {
+    screenshotStatus.textContent = t('Choose a PNG, JPEG or WebP screenshot up to 8 MB.');
+    screenshotInput.focus();
+    return;
+  }
+  const body = alertForm.elements.body;
+  const existingText = body.value;
+  const run = ++screenshotRun;
+  const active = () => run === screenshotRun && alertDialog.open;
+  readingScreenshot = true;
+  screenshotButton.disabled = true;
+  screenshotInput.disabled = true;
+  screenshotStatus.textContent = t('Reading screenshot…');
+  try {
+    const text = await readScreenshot(file, percent => {
+      if (active()) screenshotStatus.textContent = t('Reading screenshot…') + ' ' + percent + '%';
+    });
+    if (!active()) return;
+    if (!text) {
+      screenshotStatus.textContent = t('No text found. Crop around the message and try again.');
+      return;
+    }
+    if ((existingText || body.value) && !confirm(t('Replace the message with text from this screenshot?'))) {
+      screenshotStatus.hidden = true;
+      return;
+    }
+    body.value = text;
+    screenshotStatus.textContent = t(text.length > body.maxLength
+      ? 'Text extracted. Shorten the message to 2,000 characters before analyzing.'
+      : 'Text extracted. Check it and select Analyze message.');
+    body.focus();
+  } catch (error) {
+    if (active()) {
+    const knownErrors = [
+      'Choose a PNG, JPEG or WebP screenshot up to 8 MB.',
+      'Screenshot reading timed out. Try a clearer crop or paste the message.',
+    ];
+    screenshotStatus.textContent = t(knownErrors.includes(error.message)
+      ? error.message : 'Could not read text from the screenshot.');
+    }
+  } finally {
+    readingScreenshot = false;
+    screenshotButton.disabled = false;
+    screenshotInput.disabled = false;
+  }
+});
+
+document.addEventListener('cybershield-language', () => {
+  dateFormat = formatDate();
+  syncChannel();
+  renderPhoneRegions();
+  countrySelect.options[0].textContent = t('No country selected');
+  if (!snapshot) return;
+  const note = byId('review-note')?.value;
+  render();
+  if (note !== undefined && byId('review-note')) byId('review-note').value = note;
+});
 
 alertForm.addEventListener('change', event => {
   if (event.target.name === 'channel') syncChannel();
@@ -381,8 +510,11 @@ byId('load-example').addEventListener('click', () => {
   const sms = alertForm.elements.channel.value === 'sms';
   const fields = alertForm.elements;
   if ((fields.sender.value || fields.body.value || (!sms && fields.subject.value)) &&
-      !confirm('Replace the text you entered with a sample message?')) return;
+      !confirm(t('Replace the text you entered with a sample message?'))) return;
   fields.sender.value = sms ? 'Parcel Desk' : 'billing@accounts.invalid';
+  countrySelect.value = '';
+  countrySearch.value = '';
+  renderPhoneRegions();
   fields.subject.value = sms ? '' : 'Account verification reminder';
   fields.body.value = sms
     ? 'Urgent: click the link to confirm your delivery before your booking expires today.'
@@ -392,6 +524,7 @@ byId('load-example').addEventListener('click', () => {
 addAlert.addEventListener('click', () => {
   byId('alert-feedback').hidden = true;
   alertDialog.showModal();
+  syncChannel();
   byId('alert-sender').focus();
 });
 byId('close-alert').addEventListener('click', () => alertDialog.close());
@@ -400,19 +533,25 @@ alertForm.addEventListener('submit', async event => {
   event.preventDefault();
   const feedback = byId('alert-feedback');
   feedback.hidden = true;
+  if (alertForm.elements.body.value.length > alertForm.elements.body.maxLength) {
+    feedback.textContent = t('Keep the message under 2,001 characters.');
+    feedback.hidden = false;
+    return;
+  }
   setLocked(true);
   try {
     snapshot = await post('/api/alerts', Object.fromEntries(new FormData(alertForm)));
     selectedId = snapshot.selectedId;
     resetFilters();
     alertForm.reset();
+    renderPhoneRegions();
     syncChannel();
     alertDialog.close();
     render();
     announce('Message analyzed. A review ticket is ready.');
     byId('incident-title').focus();
   } catch (error) {
-    feedback.textContent = error.message;
+    feedback.textContent = t(error.message);
     feedback.hidden = false;
   } finally {
     setLocked(false);
@@ -437,14 +576,15 @@ detail.addEventListener('click', async event => {
   const feedback = byId('draft-feedback');
   setLocked(true);
   feedback.classList.remove('error');
-  feedback.textContent = 'Generating a draft from the alert evidence…';
+  feedback.textContent = t('Generating a draft from the alert evidence…');
   try {
     snapshot = await post('/api/tickets/' + selectedId + '/draft');
     const ticket = snapshot.tickets.find(item => item.id === selectedId);
     byId('draft-panel').outerHTML = draftSection(ticket);
+    byId('solution-panel').outerHTML = solutionSection(ticket);
     byId('draft-title').focus({ preventScroll: true });
   } catch (error) {
-    feedback.textContent = error.message;
+    feedback.textContent = t(error.message);
     feedback.classList.add('error');
   } finally {
     setLocked(false);
@@ -493,7 +633,7 @@ detail.addEventListener('submit', async event => {
 
 reset.addEventListener('click', async () => {
   if (snapshot.tickets.some(ticket => !ticket.custom && (ticket.draft || ticket.review)) &&
-      !confirm('Reset the sample tickets for another demo? Previous decisions will stay in Review history.')) return;
+      !confirm(t('Reset the sample tickets for another demo? Previous decisions will stay in Review history.'))) return;
   setLocked(true);
   try {
     snapshot = await post('/api/demo/reset');

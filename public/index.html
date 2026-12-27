@@ -14,6 +14,7 @@
     <div class="masthead-inner">
       <div class="brand"><img class="brand-mark" src="/brand.svg" alt="" width="38" height="38"> <span>CyberShield</span><span class="project">HLT-AG-30</span></div>
       <div class="account-controls">
+        <select id="site-language" aria-label="Language / भाषा"><option value="en">English</option><option value="hi">हिन्दी</option></select>
         <span id="reviewer" class="mode"></span>
         <button type="button" class="signout" id="signout" hidden>Sign out</button>
       </div>
@@ -97,6 +98,17 @@
           <label><input type="radio" name="channel" value="email" checked> Email</label>
           <label><input type="radio" name="channel" value="sms"> SMS</label>
         </fieldset>
+        <fieldset id="sms-region-fields" hidden disabled>
+          <legend>SMS calling code</legend>
+          <label for="sms-country-search">Search country or calling code</label>
+          <input id="sms-country-search" type="search" autocomplete="off" maxlength="80" placeholder="India or +91">
+          <label for="sms-country">Country or territory (optional)</label>
+          <select id="sms-country" name="smsCountry" aria-describedby="sms-country-help">
+            <option value="">No country selected</option>
+          </select>
+          <small id="sms-country-help">Select a country for a phone number. Leave it blank for a sender name.</small>
+          <p id="sms-country-status" role="status" hidden></p>
+        </fieldset>
         <label for="alert-sender" id="sender-label">Sender email</label>
         <input id="alert-sender" name="sender" required maxlength="160" autocomplete="off" placeholder="billing@example.com">
         <div id="subject-field">
@@ -105,6 +117,14 @@
         </div>
         <label for="alert-body">Message</label>
         <textarea id="alert-body" name="body" required maxlength="2000" rows="5" placeholder="Paste the email or SMS text"></textarea>
+        <details class="screenshot-intake">
+          <summary>Read text from a screenshot</summary>
+          <p>English and Hindi text is read on this device. Review the extracted message before analyzing it.</p>
+          <label for="alert-screenshot">Screenshot (PNG, JPEG or WebP)</label>
+          <input id="alert-screenshot" type="file" accept="image/png,image/jpeg,image/webp">
+          <button type="button" id="read-screenshot" class="secondary">Extract text</button>
+          <p id="screenshot-status" role="status" aria-live="polite" hidden></p>
+        </details>
         <p id="alert-feedback" role="status" hidden></p>
         <div class="dialog-footer">
           <button type="button" class="secondary" id="load-example">Load sample message</button>

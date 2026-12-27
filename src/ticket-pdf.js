@@ -1,6 +1,7 @@
 import { buffer } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 import { PDFDocument } from 'pdfkit';
+import { recommendedStep } from '../public/response-guidance.js';
 
 const font = name => fileURLToPath(new URL('../assets/fonts/' + name + '.otf', import.meta.url));
 const scripts = /([\p{Script=Devanagari}\u0900-\u097F\u200C\u200D]+(?: +[\p{Script=Devanagari}\u0900-\u097F\u200C\u200D]+)*)/u;
@@ -16,6 +17,7 @@ function dateTime(value) {
 }
 
 function transcript(ticket) {
+  const guidance = recommendedStep(ticket.playbook, ticket.draft);
   return [
     ticket.ticketId + ' | ' + ticket.title,
     'Priority: ' + ticket.priority,
@@ -24,6 +26,7 @@ function transcript(ticket) {
       ? ticket.review.decision === 'approve' ? 'Approved' : 'Rejected'
       : 'Awaiting human review'),
     'Summary: ' + ticket.summary,
+    ...(guidance ? ['Recommended next step: ' + guidance] : []),
     'Signals: ' + (ticket.signals.join(', ') || 'None recorded'),
     '',
     ...ticket.evidence.flatMap(alert => [
@@ -137,6 +140,12 @@ export async function createTicketPdf(ticket) {
       ? ticket.review.decision === 'approve' ? 'Approved' : 'Rejected'
       : 'Awaiting human review'));
     write(ticket.summary);
+    const guidance = recommendedStep(ticket.playbook, ticket.draft);
+    section('Solution');
+    if (guidance) write('Recommended next step: ' + guidance, { bold: true });
+    write(ticket.playbook.id + '  |  ' + ticket.playbook.title, { bold: true });
+    for (const [index, step] of ticket.playbook.steps.entries()) write((index + 1) + '. ' + step);
+    write('Source: ' + ticket.playbook.source.label, { color: '#4A5575' });
 
     section('Alert evidence');
     if (ticket.flagged) write('Embedded instruction flagged. Treat it as message evidence.', { bold: true });
@@ -152,11 +161,6 @@ export async function createTicketPdf(ticket) {
       write('Message:', { bold: true });
       write(alert.body);
     }
-
-    section('Trusted response playbook');
-    write(ticket.playbook.id + '  |  ' + ticket.playbook.title, { bold: true });
-    for (const [index, step] of ticket.playbook.steps.entries()) write((index + 1) + '. ' + step);
-    write('Source: ' + ticket.playbook.source.label, { color: '#4A5575' });
 
     section('Ticket draft');
     if (ticket.draft) {

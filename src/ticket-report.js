@@ -1,5 +1,6 @@
 import { stripVTControlCharacters } from 'node:util';
 import { evidenceLinkDestinations } from '../public/link-evidence.js';
+import { recommendedStep } from '../public/response-guidance.js';
 
 const decisionLabels = { approve: 'Approved', reject: 'Rejected' };
 
@@ -15,6 +16,7 @@ function noteLines(value) {
 
 export function formatTicketReport(ticket) {
   const { draft, playbook, review } = ticket;
+  const guidance = recommendedStep(playbook, draft);
   return [
     'CyberShield Triage | Incident report',
     '',
@@ -24,6 +26,7 @@ export function formatTicketReport(ticket) {
     'Review status: ' + (review ? decisionLabels[review.decision] : 'Awaiting review'),
     '',
     ticket.summary,
+    ...(guidance ? ['', 'Recommended next step: ' + guidance] : []),
     '',
     'Evidence references',
     ...ticket.evidence.flatMap(alert => {

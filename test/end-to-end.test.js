@@ -72,6 +72,12 @@ test('Email and SMS move from submission through mock draft and human approval t
     const pendingEvidence = attachedEvidence(Buffer.from(await pendingPdf.arrayBuffer()), 'ticket-evidence.txt');
     assert.ok(pendingEvidence.includes(input.body));
     assert.match(pendingEvidence, /Status: Awaiting human review/);
+    const firstStep = pending.playbook.id + ' / Step 1 - ' + pending.playbook.steps[0];
+    assert.ok(pendingEvidence.includes('Recommended next step: ' + firstStep));
+    const textReport = await fetch(origin + '/api/tickets/' + selectedId + '/report.txt',
+      { headers: { Cookie: cookie } });
+    assert.equal(textReport.status, 200);
+    assert.ok((await textReport.text()).includes('Recommended next step: ' + firstStep));
 
     const generated = await post('/api/tickets/' + selectedId + '/draft', {});
     assert.equal(generated.status, 200);
@@ -112,6 +118,8 @@ test('Email and SMS move from submission through mock draft and human approval t
     assert.ok(evidence.includes('Reason: ' + reason), 'PDF attachment includes the reviewer reason');
   }
   assert.equal([...evidence.matchAll(/Decision: Approved/g)].length, 2);
+  assert.match(evidence, /Recommended next step: PB-01 \/ Step 1/);
+  assert.match(evidence, /Recommended next step: PB-05 \/ Step 1/);
 });
 
 test('an injected Email stays pending until a reviewer rejects it and records a reason', async t => {

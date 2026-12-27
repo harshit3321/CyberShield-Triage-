@@ -59,6 +59,14 @@ Without an API key, the console runs in **Mock demo mode**. **Generate mock draf
 
 ## Demo walkthrough
 
+Each ticket has a **Solution** section with a recommended action, all steps from the trusted playbook, and its source. The first step is available before drafting. A saved draft can highlight a different step. The incident and review PDFs also include a Solution section. The reviewer records the decision and reason separately.
+
+For SMS, search the optional calling-code selector by country, territory or code. With a region selected, enter a phone number and the app saves its international format. Leave the selector blank to use a named sender or short code. The chosen region helps format the number and does not verify where the message came from.
+
+For screenshot intake, open **Read text from a screenshot** and choose a PNG, JPEG or WebP file up to 8 MB. English and Hindi OCR runs in the browser using models served with the app. Check the extracted message, enter the sender and email subject if applicable, then select **Analyze message**. The form submits the reviewed text and fields only. A clear crop around the message improves OCR. The triage rules evaluate the recognized text and link strings.
+
+Use the **English / हिन्दी** menu on the sign-in page or dashboard to switch the website interface and bundled response guidance. Message evidence, ticket subjects and reviewer notes retain their original wording. Export labels use English.
+
 Before presenting, run `npm ci` and `npm run test:rehearsal` from the repo root. The report names each stage and exits with a nonzero status if a check fails. It covers mock sign-in, the three bundled alerts, human approval, the private PDF receipt, and recovery after closing and reopening the app server on the same temporary SQLite database. It uses loopback and synthetic data and removes the temporary database on completion. The rehearsal works without an OpenAI key and leaves the browser demo's workspace untouched.
 
 If a check fails, use the failing stage name and HTTP status to identify the affected step. After the command passes, open the actual judging URL in a browser and rehearse the clicks below. The command exercises the local API, so test the browser and the public link separately.

@@ -12,12 +12,16 @@ import { matchesReview, parseReviewFilters } from './review-filters.js';
 import { createTicketPdf } from './ticket-pdf.js';
 import { openStore } from './store.js';
 import { formatTicketReport } from './ticket-report.js';
+import { normalizeSmsSender, phoneRegions } from './phone-regions.js';
 import { createManualTicket, permissions } from './triage.js';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
   ['/link-evidence.js', ['link-evidence.js', 'text/javascript']],
+  ['/response-guidance.js', ['response-guidance.js', 'text/javascript']],
+  ['/locale.js', ['locale.js', 'text/javascript']],
+  ['/screenshot-ocr.js', ['screenshot-ocr.js', 'text/javascript']],
   ['/signin.js', ['signin.js', 'text/javascript']],
   ['/styles.css', ['styles.css', 'text/css']],
   ['/brand.svg', ['brand.svg', 'image/svg+xml']],
@@ -25,6 +29,16 @@ const assets = new Map([
   path,
   { type, body: readFileSync(new URL('../public/' + file, import.meta.url)) },
 ]));
+const ocrFiles = new Map([
+  ['tesseract.esm.min.js', 'tesseract.js/dist/tesseract.esm.min.js', 'text/javascript'],
+  ['worker.min.js', 'tesseract.js/dist/worker.min.js', 'text/javascript'],
+  ['tesseract-core-lstm.wasm.js', 'tesseract.js-core/tesseract-core-lstm.wasm.js', 'text/javascript'],
+  ['tesseract-core-lstm.wasm', 'tesseract.js-core/tesseract-core-lstm.wasm', 'application/wasm'],
+  ...['eng', 'hin'].map(language => [
+    language + '.traineddata.gz', '@tesseract.js-data/' + language + '/4.0.0_best_int/' + language + '.traineddata.gz',
+    'application/gzip',
+  ]),
+].map(([name, file, mime]) => ['/ocr/' + name, [new URL('../node_modules/' + file, import.meta.url), mime]]));
 const signInPage = { type: 'text/html', body: readFileSync(new URL('../public/signin.html', import.meta.url)) };
 const signInPaths = new Set(['/login', '/login/email', '/login/google', '/register']);
 const authPaths = new Set(['/api/auth/demo', '/api/auth/login', '/api/auth/register', '/api/auth/logout']);
@@ -110,6 +124,16 @@ export function createApp({ generateDraft = createDraftGenerator(), databasePath
       return reply(response, 400, { error: 'Invalid request URL.' });
     }
     const path = url.pathname;
+    const ocrFile = ocrFiles.get(path);
+    if (request.method === 'GET' && ocrFile) {
+      const [file, mime] = ocrFile;
+      const body = readFileSync(file);
+      if (path === '/ocr/worker.min.js') {
+        response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'");
+      }
+      response.writeHead(200, { 'Content-Type': mime });
+      return response.end(body);
+    }
     const account = auth.current(request);
     const asset = signInPaths.has(path) ? signInPage : assets.get(path);
     if (request.method === 'GET' && asset) {
@@ -121,6 +145,9 @@ export function createApp({ generateDraft = createDraftGenerator(), databasePath
 
     if (request.method === 'GET' && path === '/api/auth/options') {
       return reply(response, 200, { googleAvailable: auth.googleAvailable, draftMode: liveDrafts ? 'live' : 'mock' });
+    }
+    if (request.method === 'GET' && path === '/api/phone-regions') {
+      return reply(response, 200, { regions: phoneRegions });
     }
     if (request.method === 'GET' && (path === '/auth/google/start' || path === '/auth/google/callback')) {
       try {
@@ -218,6 +245,11 @@ export function createApp({ generateDraft = createDraftGenerator(), databasePath
       return reply(response, 200, snapshot());
     }
     if (path === '/api/alerts') {
+      if (data.channel === 'sms' && data.smsCountry) {
+        const sender = normalizeSmsSender(data.sender, data.smsCountry);
+        if (!sender) return reply(response, 400, { error: 'Enter a valid phone number for the selected country, or clear the country for a named sender.' });
+        data.sender = sender;
+      }
       const ticket = createManualTicket(data);
       if (!ticket) return reply(response, 400, { error: 'Enter a sender, a message, and a subject for email.' });
       if (!store.addCustomTicket(account.id, ticket)) return reply(response, 409, { error: 'This workspace has reached its limit of 50 submitted alerts.' });

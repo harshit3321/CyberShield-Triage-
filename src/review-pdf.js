@@ -2,6 +2,7 @@ import { buffer } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 import { PDFDocument } from 'pdfkit';
 import { reviewFilterLabel } from './review-filters.js';
+import { recommendedStep } from '../public/response-guidance.js';
 
 const font = name => fileURLToPath(new URL('../assets/fonts/' + name + '.otf', import.meta.url));
 const scriptRuns = /([\p{Script=Devanagari}\u0900-\u097F\u200C\u200D]+(?: +[\p{Script=Devanagari}\u0900-\u097F\u200C\u200D]+)*)/u;
@@ -20,12 +21,14 @@ function dateTime(value) {
 function evidenceTranscript(reviews) {
   return reviews.map(review => {
     const { details, draft } = review;
+    const guidance = recommendedStep(details?.playbook, draft);
     return [
       review.ticketId + ' | ' + review.title,
       'Decision: ' + (review.decision === 'approve' ? 'Approved' : 'Rejected'),
       'Reviewed at: ' + dateTime(review.at),
       'Reviewer: ' + (review.reviewer || 'Unavailable'),
       'Reason: ' + (review.note || 'No reason recorded.'),
+      ...(guidance ? ['Recommended next step: ' + guidance] : []),
       ...(draft ? [
         'Draft ID: ' + draft.id,
         'Draft mode: ' + (draft.mode === 'mock' ? 'Local mock' : 'LLM-assisted'),
@@ -136,15 +139,19 @@ async function renderReviewPdf(reviews, title, selection) {
       section('Decision reason');
       text(review.note || 'No reason recorded.');
 
+      const guidance = recommendedStep(details?.playbook, draft);
+
       if (draft) {
         section('Draft rationale');
         text('Draft mode: ' + (draft.mode === 'mock' ? 'Local mock' : 'LLM-assisted') + '  |  Draft ID: ' + draft.id);
         for (const fact of draft.rationale) text(fact.alertId + ': ' + fact.text);
-        text('Review focus: playbook step ' + draft.focusStep);
+        if (guidance) text('Recommended next step: ' + guidance, { weight: 'Bold' });
+        else text('Review focus: playbook step ' + draft.focusStep);
       } else if (review.draftId) {
         section('Draft rationale');
         text('Draft ID: ' + review.draftId);
       }
+      if (!draft && guidance) text('Recommended next step: ' + guidance, { weight: 'Bold' });
 
       section('Alert evidence');
       if (!details) {
@@ -164,7 +171,7 @@ async function renderReviewPdf(reviews, title, selection) {
         text(alert.body);
       }
 
-      section('Trusted playbook');
+      section('Solution');
       text(details.playbook.id + '  |  ' + details.playbook.title, { weight: 'Bold' });
       for (const [step, instruction] of details.playbook.steps.entries()) text((step + 1) + '. ' + instruction);
       text('Source: ' + details.playbook.source.label, { color: palette.muted });

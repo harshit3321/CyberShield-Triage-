@@ -13,7 +13,11 @@
     "test:live": "node scripts/verify-live.js"
   },
   "dependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@tesseract.js-data/hin": "^1.0.0",
     "google-auth-library": "^11.4.1",
-    "pdfkit": "^0.21.0"
+    "libphonenumber-js": "^1.13.19",
+    "pdfkit": "^0.21.0",
+    "tesseract.js": "^7.0.0"
   }
 }

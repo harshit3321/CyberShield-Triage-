@@ -1,6 +1,10 @@
+import { initLanguage, bindInterface, t } from './locale.js';
+
+initLanguage();
 const panel = document.getElementById('signin-panel');
 const message = document.getElementById('signin-message');
 const path = location.pathname;
+let messageText;
 const back = '<a class="back-link" href="/login">Back to sign-in options</a>';
 
 const options = await fetch('/api/auth/options').then(response => response.json()).catch(() => ({}));
@@ -50,9 +54,15 @@ if (path === '/login/email' || path === '/register') {
 }
 
 function showMessage(value) {
-  message.textContent = value;
+  messageText = value;
+  message.textContent = t(value);
   message.hidden = false;
 }
+
+bindInterface(panel);
+document.addEventListener('cybershield-language', () => {
+  if (!message.hidden) message.textContent = t(messageText);
+});
 
 panel.addEventListener('submit', async event => {
   event.preventDefault();

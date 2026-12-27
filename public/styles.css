@@ -49,6 +49,13 @@ p { line-height: 1.55; }
 .project, .ticket-code { font-family: ui-monospace, Consolas, monospace; font-size: .74rem; }
 .project { color: var(--muted); border-left: 1px solid var(--edge); padding-left: 11px; margin-left: 4px; white-space: nowrap; }
 .account-controls, .intro-actions { display: flex; align-items: center; gap: 8px; }
+#site-language { width: auto; min-width: 92px; }
+.signin-content #site-language { margin-bottom: 14px; }
+#solution-panel { scroll-margin-top: 16px; }
+#sms-region-fields, .screenshot-intake { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 8px; }
+.screenshot-intake summary { cursor: pointer; }
+.screenshot-intake button { margin-top: 8px; }
+html[lang="hi"] h1, html[lang="hi"] h2, html[lang="hi"] h3 { letter-spacing: normal; line-height: 1.35; }
 .account-controls .mode { color: var(--muted); font-size: .83rem; max-width: 28ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .signout { white-space: nowrap; }
 
