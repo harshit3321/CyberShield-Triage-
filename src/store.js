@@ -163,16 +163,20 @@ export function openStore(path) {
         return true;
       });
     },
-    reviews(accountId, { includeEvidence = false } = {}) {
+    reviews(accountId, { includeEvidence = false, matches = () => true } = {}) {
       const entries = listHistory.all(accountId).map(row => JSON.parse(row.record));
-      if (!includeEvidence) return entries.map(({ details, ...event }) => event);
+      const selected = entries.filter(matches);
+      if (!includeEvidence) return selected.map(({ details, ...event }) => event);
+      // New reviews already have a complete evidence snapshot. Only recover
+      // evidence from current tickets or bundled fixtures for older records.
+      if (selected.every(event => event.details)) return selected;
 
       const current = new Map(listTickets.all(accountId).map(row => {
         const ticket = JSON.parse(row.record);
         return [ticket.ticketId, ticket];
       }));
       const samples = new Map(triage(alerts).map(ticket => [ticket.ticketId, ticket]));
-      return entries.map(event => {
+      return selected.map(event => {
         if (event.details) return event;
         const saved = current.get(event.ticketId);
         const sample = samples.get(event.ticketId);

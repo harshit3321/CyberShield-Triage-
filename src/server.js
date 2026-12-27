@@ -8,7 +8,7 @@ import { deploymentConfig, parsePublicOrigin } from './deployment.js';
 import { createDraftGenerator, createMockDraft } from './draft.js';
 import { loadProjectEnv } from './env.js';
 import { createReviewPdf } from './review-pdf.js';
-import { filterReviews, parseReviewFilters } from './review-filters.js';
+import { matchesReview, parseReviewFilters } from './review-filters.js';
 import { createTicketPdf } from './ticket-pdf.js';
 import { openStore } from './store.js';
 import { formatTicketReport } from './ticket-report.js';
@@ -164,7 +164,10 @@ export function createApp({ generateDraft = createDraftGenerator(), databasePath
     if (reviewList || reviewExport) {
       const filters = parseReviewFilters(url.searchParams);
       if (!filters) return reply(response, 400, { error: 'Choose a valid decision and UTC date range.' });
-      const reviews = filterReviews(store.reviews(account.id, { includeEvidence: reviewExport }), filters);
+      const reviews = store.reviews(account.id, {
+        includeEvidence: reviewExport,
+        matches: matchesReview(filters),
+      });
       if (reviewList) return reply(response, 200, { reviews });
       const pdf = await createReviewPdf(reviews, filters);
       return download(response, 'application/pdf', 'cybershield-review-history.pdf', pdf);

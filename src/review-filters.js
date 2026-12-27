@@ -19,12 +19,12 @@ export function parseReviewFilters(parameters) {
   return { decision, from, to };
 }
 
-export function filterReviews(reviews, { decision, from, to }) {
-  return reviews.filter(review => {
+export function matchesReview({ decision, from, to }) {
+  return review => {
     const day = review.at?.slice(0, 10) ?? '';
     return (!decision || review.decision === decision) &&
-      (!from || day >= from) && (!to || day <= to);
-  });
+      (!(from || to) || Boolean(day) && (!from || day >= from) && (!to || day <= to));
+  };
 }
 
 export function reviewFilterLabel({ decision, from, to }) {

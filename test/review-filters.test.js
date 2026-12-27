@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { inflateSync } from 'node:zlib';
 import { createApp } from '../src/server.js';
-import { filterReviews, parseReviewFilters } from '../src/review-filters.js';
+import { matchesReview, parseReviewFilters } from '../src/review-filters.js';
 
 function pdfEvidence(bytes) {
   const pdf = bytes.toString('latin1');
@@ -22,9 +22,10 @@ test('UTC day filters validate dates and include both endpoints', () => {
     { decision: 'approve', at: '2026-12-28T00:00:00.000Z' },
   ];
   const filters = parseReviewFilters(new URLSearchParams('from=2026-12-27&to=2026-12-27'));
-  assert.deepEqual(filterReviews(rows, filters), rows.slice(1, 3));
-  assert.deepEqual(filterReviews(rows, parseReviewFilters(new URLSearchParams('decision=approve'))),
+  assert.deepEqual(rows.filter(matchesReview(filters)), rows.slice(1, 3));
+  assert.deepEqual(rows.filter(matchesReview(parseReviewFilters(new URLSearchParams('decision=approve')))),
     [rows[0], rows[2], rows[3]]);
+  assert.equal(matchesReview(parseReviewFilters(new URLSearchParams('to=2026-12-27')))({ decision: 'approve' }), false);
   for (const query of [
     'from=2026-02-30', 'to=2026-12-27T00:00:00Z', 'decision=approved',
     'from=2026-12-28&to=2026-12-27', 'decision=approve&decision=reject', 'account=other',
