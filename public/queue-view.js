@@ -90,3 +90,17 @@ export function sortTickets(tickets, sort = DEFAULT_QUEUE_VIEW.sort) {
     })
     .map(entry => entry.ticket);
 }
+
+export function nextPendingTicket(visible, selectedId) {
+  if (!Array.isArray(visible) || !visible.length) return undefined;
+  const index = visible.findIndex(ticket => ticket.id === selectedId);
+  const ordered = index >= 0
+    ? [...visible.slice(index + 1), ...visible.slice(0, index)]
+    : visible;
+  return ordered.find(ticket => ticket.status === 'pending');
+}
+
+export function shouldConfirmNoteDiscard(note, currentId, nextId) {
+  if (typeof note !== 'string' || !note.trim()) return false;
+  return currentId !== nextId;
+}

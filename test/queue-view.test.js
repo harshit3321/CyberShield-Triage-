@@ -4,7 +4,9 @@ import {
   DEFAULT_QUEUE_VIEW,
   buildQueueViewSearch,
   hasActiveQueueFilters,
+  nextPendingTicket,
   parseQueueView,
+  shouldConfirmNoteDiscard,
   sortTickets,
   ticketRecordedTimestamp,
 } from '../public/queue-view.js';
@@ -127,4 +129,31 @@ test('sortTickets supports default, priority, oldest, and newest without mutatin
   ]);
   assert.deepEqual(tickets.map(ticket => ticket.id), snapshotOrder);
   assert.notEqual(sortTickets(tickets, 'default'), tickets);
+});
+
+test('nextPendingTicket stays within the visible filtered queue and handles edge cases', () => {
+  assert.equal(nextPendingTicket([], 'a'), undefined);
+  assert.equal(nextPendingTicket([{ id: 'only', status: 'pending' }], 'only'), undefined);
+  assert.equal(nextPendingTicket([{ id: 'only', status: 'approved' }], 'only'), undefined);
+  assert.equal(nextPendingTicket([{ id: 'only', status: 'pending' }], 'other')?.id, 'only');
+
+  const visible = [
+    { id: 't1', status: 'pending' },
+    { id: 't2', status: 'approved' },
+    { id: 't3', status: 'pending' },
+    { id: 't4', status: 'rejected' },
+  ];
+  assert.equal(nextPendingTicket(visible, 't1')?.id, 't3');
+  assert.equal(nextPendingTicket(visible, 't3')?.id, 't1');
+  assert.equal(nextPendingTicket(visible, 't2')?.id, 't3');
+  assert.equal(nextPendingTicket(visible, 'missing')?.id, 't1');
+  assert.equal(nextPendingTicket(visible.filter(ticket => ticket.status !== 'pending'), 't2'), undefined);
+});
+
+test('shouldConfirmNoteDiscard only prompts when leaving a ticket with non-empty review notes', () => {
+  assert.equal(shouldConfirmNoteDiscard('', 't1', 't2'), false);
+  assert.equal(shouldConfirmNoteDiscard('   \n\t ', 't1', 't2'), false);
+  assert.equal(shouldConfirmNoteDiscard('Verified with payroll.', 't1', 't1'), false);
+  assert.equal(shouldConfirmNoteDiscard('Verified with payroll.', 't1', 't2'), true);
+  assert.equal(shouldConfirmNoteDiscard('Draft note.', 't1', undefined), true);
 });
