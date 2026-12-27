@@ -16,6 +16,7 @@ const priority = byId('ticket-priority');
 const status = byId('ticket-status');
 const channel = byId('ticket-channel');
 const clearFilters = byId('clear-filters');
+const refreshQueue = byId('refresh-queue');
 const escape = value => String(value).replace(/[&<>"']/g, character => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[character]);
@@ -31,7 +32,11 @@ async function request(path, options) {
   const response = await fetch(path, options);
   const data = await response.json();
   if (response.status === 401) location.replace('/login');
-  if (!response.ok) throw new Error(data.error);
+  if (!response.ok) {
+    const error = new Error(data.error);
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 
@@ -222,6 +227,21 @@ clearFilters.addEventListener('click', () => {
   search.focus();
 });
 
+refreshQueue.addEventListener('click', async () => {
+  const note = byId('review-note')?.value;
+  setLocked(true);
+  try {
+    snapshot = await request('/api/triage');
+    render();
+    if (note && byId('review-note')) byId('review-note').value = note;
+    announce('Queue refreshed.');
+  } catch (error) {
+    announce(error.message, true);
+  } finally {
+    setLocked(false);
+  }
+});
+
 list.addEventListener('click', event => {
   const button = event.target.closest('[data-id]');
   if (!button) return;
@@ -368,7 +388,23 @@ detail.addEventListener('submit', async event => {
     announce(decision === 'approve' ? 'Ticket approved.' : 'Ticket rejected.');
     detail.querySelector('.decision')?.focus({ preventScroll: true });
   } catch (error) {
-    announce(error.message, true);
+    if (error.status === 409) {
+      try {
+        snapshot = await request('/api/triage');
+        const current = snapshot.tickets.find(ticket => ticket.id === selectedId);
+        if (current && current.status !== 'pending' &&
+            status.value !== 'all' && status.value !== 'reviewed' && status.value !== current.status) {
+          status.value = 'all';
+        }
+        render();
+        if (current?.status === 'pending' && byId('review-note')) byId('review-note').value = note;
+        announce('Ticket changed in another tab. Review the latest draft and choose again.', true);
+      } catch (refreshError) {
+        announce(refreshError.message, true);
+      }
+    } else {
+      announce(error.message, true);
+    }
   } finally {
     setLocked(false);
   }
