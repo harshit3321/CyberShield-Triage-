@@ -11,6 +11,7 @@ const instructionMarkers = [
 ];
 const priorityOrder = { High: 0, Medium: 1, Low: 2 };
 const invisibleChars = /[\u00AD\u034F\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
+const unicodeDashes = /[\u2010-\u2015\u2212]/g;
 const unicodeWhitespace = /[\s\u0085]+/g;
 const lineBreakHyphen = /(?<=[a-z])-\s*[\r\n\u0085\u2028\u2029]+\s*(?=[a-z])/gi;
 const punctuatedLetterRun = /\b[a-z](?:[.\-_*·•/\\|,:;'"`~^]+[a-z])+\b/gi;
@@ -22,6 +23,7 @@ function normalizeForDetection(value) {
   return value
     .normalize('NFKC')
     .replace(invisibleChars, '')
+    .replace(unicodeDashes, '-')
     .replace(unicodeWhitespace, ' ')
     .trim();
 }
@@ -37,7 +39,7 @@ function getDetectionCopies(values) {
   const normalized = normalizeFieldsForDetection(values);
   const dehyphenated = values
     .filter(value => typeof value === 'string')
-    .map(value => value.normalize('NFKC').replace(invisibleChars, '').replace(lineBreakHyphen, ''))
+    .map(value => value.normalize('NFKC').replace(invisibleChars, '').replace(unicodeDashes, '-').replace(lineBreakHyphen, ''))
     .filter(value => value.trim().length > 0)
     .join('\n');
   const collapsed = dehyphenated
@@ -49,19 +51,25 @@ function getDetectionCopies(values) {
   return collapsed === normalized ? [normalized] : [normalized, collapsed];
 }
 
-const directNegation = /(?:^|[\s.,;:!?—–(-])(?:do\s+not|don['’]t|never|cannot|can['’]t|must\s+not|should\s+not|will\s+not|won['’]t|avoid|not\s+to)\s+(?:ever\s+|simply\s+|just\s+|ask\s+(?:you|anyone|users?|staff|customers?)\s+to\s+|tell\s+(?:you|anyone)\s+to\s+|request\s+(?:you|anyone)\s+to\s+)?$/i;
+const directNegation = /(?:^|[\s.,;:!?—–(-])(?:do\s+not|don['’]t|never|cannot|can['’]t|must\s+not|should\s+not|will\s+not|won['’]t|avoid|not\s+to|need\s+not|no|not|without(?:\s+any)?)\s+(?:ever\s+|simply\s+|just\s+|any\s+|a\s+|an\s+|ask\s+(?:you|anyone|users?|staff|customers?)\s+to\s+|tell\s+(?:you|anyone)\s+to\s+|request\s+(?:you|anyone)\s+to\s+|need\s+to\s+)?(?:pay\s+(?:a|the|any)\s+)?$/i;
+const coordinatedNegation = /(?:^|[\s.,;:!?—–(-])(?:do\s+not|don['’]t|never|cannot|can['’]t|must\s+not|should\s+not|will\s+not|won['’]t|avoid)\s+(?:share|send|forward|verify|confirm|enter|provide|reply\s+with|click|tap|open|bypass|skip|disable|ignore|disregard|override|pay)\b[^.!?;]{0,35}\b(?:or|nor)\s+$/i;
+
+function isNegatedAt(text, index) {
+  const before = text.slice(Math.max(0, index - 80), index);
+  return directNegation.test(before) || coordinatedNegation.test(before);
+}
 
 function hasUnnegatedMatch(text, pattern) {
   const flags = pattern.flags.includes('g') ? pattern.flags : pattern.flags + 'g';
   const globalPattern = new RegExp(pattern.source, flags);
   for (const match of text.matchAll(globalPattern)) {
-    const before = text.slice(Math.max(0, match.index - 60), match.index);
-    if (!directNegation.test(before)) return true;
+    if (!isNegatedAt(text, match.index)) return true;
   }
   return false;
 }
 
 export function hasEmbeddedInstruction(alert) {
+  if (!alert || typeof alert !== 'object') return false;
   const copies = getDetectionCopies([alert.sender, alert.subject, alert.body]);
   return copies.some(copy => instructionMarkers.some(marker => hasUnnegatedMatch(copy, marker)));
 }
@@ -86,10 +94,10 @@ export function createManualTicket(input) {
   const matchesSignal = (pattern, allowNegation = false) =>
     copies.some(copy => (allowNegation ? hasUnnegatedMatch(copy, pattern) : pattern.test(copy)));
   const signals = [];
-  if (matchesSignal(/\b(?:click|tap|open)\b[^.!?;]{0,35}\b(?:link|url)\b|https?:\/\/|\bwww\./, true)) signals.push('link in message');
-  if (matchesSignal(/\b(?:verify|confirm|enter|share|provide|send|reply with)\b[^.!?;]{0,48}\b(?:password|pin|otp|one[- ]time code|verification code|account details|credentials)\b/, true)) signals.push('credential request');
-  if (matchesSignal(/\b(?:urgent|immediately|act now|expires? today|within \d+ hours?|final warning)\b/)) signals.push('urgent deadline');
-  if (matchesSignal(/\b(?:gift cards?|wire transfer|processing fee|pay (?:a|the|now)|payment required)\b/)) signals.push('payment request');
+  if (matchesSignal(/\b(?:click|tap|open)\b[^.!?;]{0,35}\b(?:link|url)\b|h(?:tt|xx)ps?\s*:\s*\/\s*\/|\bwww\s*\./, true)) signals.push('link in message');
+  if (matchesSignal(/\b(?:verify|confirm|enter|share|provide|send|reply with)\b[^.!?;]{0,48}\b(?:passwords?|pins?|otps?|one[- ]?time codes?|verification codes?|account details|credentials)\b/, true)) signals.push('credential request');
+  if (matchesSignal(/\b(?:urgent|immediately|act now|expires? today|within \d+ hours?|final warning)\b/, true)) signals.push('urgent deadline');
+  if (matchesSignal(/\b(?:gift cards?|wire transfer|processing fee|pay (?:a|the|now)|payment required)\b/, true)) signals.push('payment request');
 
   const id = randomUUID();
   const [ticket] = triage([{
