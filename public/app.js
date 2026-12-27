@@ -207,7 +207,10 @@ function draftSection(ticket) {
   ` : '';
   const draftButton = !draft && ticket.status === 'pending'
     ? `<p>${mock ? 'This draft uses local rules and the selected trusted playbook.' : 'Generating a draft sends this ticket’s synthetic evidence to OpenAI.'}</p>
-       <button type="button" class="secondary" id="generate-draft">${mock ? 'Generate mock draft' : 'Generate LLM draft'}</button>`
+       <div class="actions">
+         <button type="button" class="secondary" id="generate-draft">${mock ? 'Generate mock draft' : 'Generate LLM draft'}</button>
+         ${mock ? '' : '<button type="button" class="secondary" id="generate-local-draft">Generate local mock draft</button>'}
+       </div>`
     : '';
   return `
     <section class="section draft" id="draft-panel">
@@ -432,19 +435,22 @@ signout.addEventListener('click', async () => {
 });
 
 detail.addEventListener('click', async event => {
-  if (event.target.id !== 'generate-draft') return;
-  const button = event.target;
+  const button = event.target.closest('#generate-draft, #generate-local-draft');
+  if (!button) return;
+  const useLocal = button.id === 'generate-local-draft';
   const feedback = byId('draft-feedback');
   setLocked(true);
   feedback.classList.remove('error');
   feedback.textContent = 'Generating a draft from the alert evidence…';
   try {
-    snapshot = await post('/api/tickets/' + selectedId + '/draft');
+    snapshot = await post('/api/tickets/' + selectedId + '/draft', useLocal ? { mode: 'mock' } : {});
     const ticket = snapshot.tickets.find(item => item.id === selectedId);
     byId('draft-panel').outerHTML = draftSection(ticket);
     byId('draft-title').focus({ preventScroll: true });
   } catch (error) {
-    feedback.textContent = error.message;
+    feedback.textContent = error.status === 502 && byId('generate-local-draft')
+      ? 'The LLM draft is unavailable. Retry it or select Generate local mock draft.'
+      : error.message;
     feedback.classList.add('error');
   } finally {
     setLocked(false);
