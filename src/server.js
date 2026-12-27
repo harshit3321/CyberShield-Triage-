@@ -18,6 +18,7 @@ const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
   ['/link-evidence.js', ['link-evidence.js', 'text/javascript']],
+  ['/intake-submission.js', ['intake-submission.js', 'text/javascript']],
   ['/signin.js', ['signin.js', 'text/javascript']],
   ['/styles.css', ['styles.css', 'text/css']],
   ['/brand.svg', ['brand.svg', 'image/svg+xml']],
