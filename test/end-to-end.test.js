@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { inflateSync } from 'node:zlib';
 import { test } from 'node:test';
 import { createApp } from '../src/server.js';
+import { createMessageSubmission } from '../public/intake-submission.js';
 
 function attachedEvidence(pdf, filename = 'review-evidence.txt') {
   const contents = pdf.toString('latin1');
@@ -24,9 +25,10 @@ test('Email and SMS move from submission through mock draft and human approval t
   const origin = 'http://127.0.0.1:' + server.address().port;
   let cookie = '';
 
-  const post = (path, body) => fetch(origin + path, {
+  const post = (path, body, key) => fetch(origin + path, {
     method: 'POST',
-    headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json' },
+    headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json',
+      ...(key ? { 'Idempotency-Key': key } : {}) },
     body: JSON.stringify(body),
   });
   const queue = async () => {
@@ -58,9 +60,21 @@ test('Email and SMS move from submission through mock draft and human approval t
   ];
 
   for (const { input, reason } of cases) {
-    const created = await post('/api/alerts', input);
-    assert.equal(created.status, 201);
-    const { selectedId } = await created.json();
+    let loseResponse = true;
+    const submission = createMessageSubmission(async (message, key) => {
+      const response = await post('/api/alerts', message, key);
+      assert.equal(response.status, loseResponse ? 201 : 200);
+      const saved = await response.json();
+      if (loseResponse) {
+        loseResponse = false;
+        throw new TypeError('Connection lost after the server saved the ticket');
+      }
+      return saved;
+    }, () => input.channel + '-e2e');
+    await assert.rejects(submission.submit(input), /Connection lost/);
+    const { selectedId, deduplicated } = await submission.submit(input);
+    assert.equal(deduplicated, true);
+    assert.equal((await queue()).tickets.filter(ticket => ticket.custom && ticket.channel === input.channel).length, 1);
     const pending = (await queue()).tickets.find(ticket => ticket.id === selectedId);
     assert.equal(pending.channel, input.channel);
     assert.equal(pending.status, 'pending');
@@ -90,6 +104,11 @@ test('Email and SMS move from submission through mock draft and human approval t
     assert.equal(reviewed.review.note, reason);
     assert.equal(reviewed.review.draftId, draft.id);
     assert.ok(reviewed.review.at);
+    const beforeRetry = await queue();
+    const retried = await post('/api/alerts', input, input.channel + '-e2e');
+    assert.equal(retried.status, 200);
+    assert.equal((await retried.json()).selectedId, selectedId);
+    assert.deepEqual(await queue(), beforeRetry, 'retry preserves the approved draft and history');
     const reviewedPdf = await fetch(origin + '/api/tickets/' + selectedId + '/report.pdf',
       { headers: { Cookie: cookie } });
     assert.equal(reviewedPdf.status, 200);
@@ -112,6 +131,11 @@ test('Email and SMS move from submission through mock draft and human approval t
     assert.ok(evidence.includes('Reason: ' + reason), 'PDF attachment includes the reviewer reason');
   }
   assert.equal([...evidence.matchAll(/Decision: Approved/g)].length, 2);
+  const intentional = await post('/api/alerts', cases[0].input, 'intentional-new-email');
+  assert.equal(intentional.status, 201);
+  const final = await queue();
+  assert.equal(final.tickets.filter(ticket => ticket.custom).length, 3);
+  assert.equal(final.reviewHistory.length, 2);
 });
 
 test('an injected Email stays pending until a reviewer rejects it and records a reason', async t => {

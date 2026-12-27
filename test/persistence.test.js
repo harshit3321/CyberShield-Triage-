@@ -51,10 +51,11 @@ test('SQLite preserves accounts, sessions, tickets, drafts and approval history 
   const credentials = { email: 'restart-test@example.invalid', password: 'Local persistence test password' };
   let cookie = '';
 
-  async function post(path, body = {}, expected = 200) {
+  async function post(path, body = {}, expected = 200, key) {
     const response = await fetch(server.origin + path, {
       method: 'POST',
-      headers: { Origin: server.origin, Cookie: cookie, 'Content-Type': 'application/json' },
+      headers: { Origin: server.origin, Cookie: cookie, 'Content-Type': 'application/json',
+        ...(key ? { 'Idempotency-Key': key } : {}) },
       body: JSON.stringify(body),
     });
     assert.equal(response.status, expected, path);
@@ -85,11 +86,13 @@ test('SQLite preserves accounts, sessions, tickets, drafts and approval history 
   assert.equal((await read()).draftMode, 'mock');
 
   const initialTickets = [];
+  const submitted = [];
   for (const input of [
     { channel: 'email', sender: 'accounts@example.invalid', subject: 'Custom email', body: 'Enter your password immediately.' },
     { channel: 'sms', sender: 'Delivery', body: 'Urgent. Click the link to confirm your package.' },
   ]) {
-    const saved = await (await post('/api/alerts', input, 201)).json();
+    submitted.push(input);
+    const saved = await (await post('/api/alerts', input, 201, input.channel)).json();
     const path = '/api/tickets/' + saved.selectedId;
     const drafted = await (await post(path + '/draft')).json();
     const ticket = drafted.tickets.find(item => item.id === saved.selectedId);
@@ -110,6 +113,13 @@ test('SQLite preserves accounts, sessions, tickets, drafts and approval history 
   await server.stop();
   server = await startServer(databasePath);
   assert.deepEqual(await read(), before);
+  for (const [index, input] of submitted.entries()) {
+    const retry = await (await post('/api/alerts', input, 200, input.channel)).json();
+    assert.equal(retry.selectedId, initialTickets[index].id);
+    assert.equal(retry.deduplicated, true);
+  }
+  await post('/api/alerts', { ...submitted[0], body: 'Changed message after restart.' }, 409, 'email');
+  assert.deepEqual(await read(), before, 'retries preserve saved drafts and approval history');
   assert.equal(await exportReviews(), 1);
   const receipt = await fetch(server.origin + '/api/reviews/' + before.reviewHistory[0].receiptId + '/receipt.pdf',
     { headers: { Cookie: cookie } });
@@ -141,4 +151,7 @@ test('SQLite preserves accounts, sessions, tickets, drafts and approval history 
   assert.equal(isolated.tickets.some(ticket => ticket.custom), false);
   assert.deepEqual(isolated.reviewHistory, []);
   assert.equal(await exportReviews(), 1);
+  const independent = await (await post('/api/alerts', submitted[0], 201, 'email')).json();
+  assert.notEqual(independent.selectedId, email.id);
+  assert.equal(independent.tickets.some(ticket => ticket.id === email.id), false);
 });

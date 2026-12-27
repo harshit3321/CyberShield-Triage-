@@ -43,6 +43,14 @@ export function openStore(path) {
       record TEXT NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS review_history_account ON review_history(account_id, sequence);
+    CREATE TABLE IF NOT EXISTS intake_idempotency (
+      sequence INTEGER PRIMARY KEY,
+      account_id TEXT NOT NULL REFERENCES accounts(id),
+      idempotency_key TEXT NOT NULL,
+      request_hash TEXT NOT NULL,
+      ticket_id TEXT NOT NULL,
+      UNIQUE (account_id, idempotency_key)
+    ) STRICT;
   `);
 
   const insertAccount = db.prepare('INSERT INTO accounts VALUES (?, ?, ?, ?) ON CONFLICT(id) DO NOTHING');
@@ -71,6 +79,14 @@ export function openStore(path) {
   const insertHistory = db.prepare('INSERT INTO review_history (account_id, record) VALUES (?, ?)');
   const listHistory = db.prepare('SELECT sequence, record FROM review_history WHERE account_id = ? ORDER BY sequence DESC');
   const selectHistory = db.prepare('SELECT sequence, record FROM review_history WHERE account_id = ? AND sequence = ?');
+  const selectIdempotency = db.prepare(`
+    SELECT request_hash, ticket_id FROM intake_idempotency
+    WHERE account_id = ? AND idempotency_key = ?
+  `);
+  const insertIdempotency = db.prepare(`
+    INSERT INTO intake_idempotency (account_id, idempotency_key, request_hash, ticket_id)
+    VALUES (?, ?, ?, ?)
+  `);
   const ready = db.prepare('SELECT 1 FROM accounts LIMIT 1');
 
   function transaction(work) {
@@ -136,10 +152,24 @@ export function openStore(path) {
       return row && { ticket: JSON.parse(row.record), revision: row.revision };
     },
     addCustomTicket(accountId, ticket) {
+      return this.addCustomTicketOnce(accountId, ticket).status === 'created';
+    },
+    addCustomTicketOnce(accountId, ticket, idempotency = null) {
       return transaction(() => {
-        if (countCustom.get(accountId).total >= 50) return false;
+        if (idempotency) {
+          const existing = selectIdempotency.get(accountId, idempotency.key);
+          if (existing) {
+            return existing.request_hash === idempotency.requestHash
+              ? { status: 'duplicate', ticketId: existing.ticket_id }
+              : { status: 'conflict', ticketId: existing.ticket_id };
+          }
+        }
+        if (countCustom.get(accountId).total >= 50) return { status: 'limit' };
         saveNewTicket(accountId, ticket);
-        return true;
+        if (idempotency) {
+          insertIdempotency.run(accountId, idempotency.key, idempotency.requestHash, ticket.id);
+        }
+        return { status: 'created', ticketId: ticket.id };
       });
     },
     resetSamples(accountId) {
