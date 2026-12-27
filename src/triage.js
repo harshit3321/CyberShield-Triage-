@@ -12,6 +12,10 @@ const instructionMarkers = [
 const priorityOrder = { High: 0, Medium: 1, Low: 2 };
 const invisibleChars = /[\u00AD\u034F\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
 const unicodeWhitespace = /[\s\u0085]+/g;
+const lineBreakHyphen = /(?<=[a-z])-\s*[\r\n\u0085\u2028\u2029]+\s*(?=[a-z])/gi;
+const punctuatedLetterRun = /\b[a-z](?:[.\-_*·•/\\|,:;'"`~^]+[a-z])+\b/gi;
+const spacedLetterRun = /\b[a-z](?:[ \t][a-z]){2,}\b/gi;
+const intraWordPunctuation = /(?<=[a-z])[.\-_*·•/\\]+(?=[a-z])/gi;
 
 function normalizeForDetection(value) {
   if (typeof value !== 'string') return '';
@@ -29,9 +33,25 @@ function normalizeFieldsForDetection(values) {
     .join(' ');
 }
 
+function getDetectionCopies(values) {
+  const normalized = normalizeFieldsForDetection(values);
+  const dehyphenated = values
+    .filter(value => typeof value === 'string')
+    .map(value => value.normalize('NFKC').replace(invisibleChars, '').replace(lineBreakHyphen, ''))
+    .filter(value => value.trim().length > 0)
+    .join('\n');
+  const collapsed = dehyphenated
+    .replace(punctuatedLetterRun, match => match.replace(/[^a-z]+/gi, ''))
+    .replace(spacedLetterRun, match => match.replace(/[^a-z]+/gi, ''))
+    .replace(intraWordPunctuation, '')
+    .replace(unicodeWhitespace, ' ')
+    .trim();
+  return collapsed === normalized ? [normalized] : [normalized, collapsed];
+}
+
 export function hasEmbeddedInstruction(alert) {
-  const normalized = normalizeFieldsForDetection([alert.sender, alert.subject, alert.body]);
-  return instructionMarkers.some(marker => marker.test(normalized));
+  const copies = getDetectionCopies([alert.sender, alert.subject, alert.body]);
+  return copies.some(copy => instructionMarkers.some(marker => marker.test(copy)));
 }
 
 export const permissions = {
@@ -50,12 +70,13 @@ export function createManualTicket(input) {
 
   const title = channel === 'email' ? subject.trim() : 'SMS from ' + sender.trim();
   const headerField = channel === 'email' ? subject : sender;
-  const content = normalizeFieldsForDetection([headerField, body]).toLowerCase();
+  const copies = getDetectionCopies([headerField, body]).map(copy => copy.toLowerCase());
+  const matchesSignal = pattern => copies.some(copy => pattern.test(copy));
   const signals = [];
-  if (/\b(?:click|tap|open)\b.{0,35}\b(?:link|url)\b|https?:\/\/|\bwww\./.test(content)) signals.push('link in message');
-  if (/\b(?:verify|confirm|enter|share|provide|send|reply with)\b.{0,48}\b(?:password|pin|otp|one[- ]time code|verification code|account details|credentials)\b/.test(content)) signals.push('credential request');
-  if (/\b(?:urgent|immediately|act now|expires? today|within \d+ hours?|final warning)\b/.test(content)) signals.push('urgent deadline');
-  if (/\b(?:gift cards?|wire transfer|processing fee|pay (?:a|the|now)|payment required)\b/.test(content)) signals.push('payment request');
+  if (matchesSignal(/\b(?:click|tap|open)\b.{0,35}\b(?:link|url)\b|https?:\/\/|\bwww\./)) signals.push('link in message');
+  if (matchesSignal(/\b(?:verify|confirm|enter|share|provide|send|reply with)\b.{0,48}\b(?:password|pin|otp|one[- ]time code|verification code|account details|credentials)\b/)) signals.push('credential request');
+  if (matchesSignal(/\b(?:urgent|immediately|act now|expires? today|within \d+ hours?|final warning)\b/)) signals.push('urgent deadline');
+  if (matchesSignal(/\b(?:gift cards?|wire transfer|processing fee|pay (?:a|the|now)|payment required)\b/)) signals.push('payment request');
 
   const id = randomUUID();
   const [ticket] = triage([{
