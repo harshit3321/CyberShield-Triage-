@@ -57,7 +57,7 @@ On a pending ticket, click **Generate LLM draft**. This sends the selected ticke
 
 Without an API key, the console runs in **Mock demo mode**. **Generate mock draft** picks explanatory evidence and a review focus locally. The review records the draft version shown when applicable. Model responses have no tools or permission to change the ticket status.
 
-When OpenAI drafting is enabled, bundled sample tickets also offer **Generate local mock draft**. Select it to continue with local evidence and the trusted playbook if the provider is unavailable. The local draft is labelled **Mock draft** and stays pending for a human decision. The first saved draft remains attached to the ticket. If another draft is running in a different tab, wait for it to finish and refresh the ticket.
+When OpenAI drafting is enabled, bundled sample tickets also offer **Generate local mock draft**. Select it to continue with local evidence and the trusted playbook if the provider is busy or unavailable. The local draft is labelled **Mock draft** and stays pending for a human decision. The first saved draft remains attached to the ticket. If the ticket changes during drafting, the dashboard checks for the latest draft and review status. If another draft is still running, wait for it to finish and refresh the ticket.
 
 ## Demo walkthrough
 

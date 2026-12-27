@@ -439,15 +439,35 @@ detail.addEventListener('click', async event => {
   if (!button) return;
   const useLocal = button.id === 'generate-local-draft';
   const feedback = byId('draft-feedback');
+  const ticketId = selectedId;
+  const note = byId('review-note')?.value;
   setLocked(true);
   feedback.classList.remove('error');
   feedback.textContent = 'Generating a draft from the alert evidence…';
   try {
-    snapshot = await post('/api/tickets/' + selectedId + '/draft', useLocal ? { mode: 'mock' } : {});
-    const ticket = snapshot.tickets.find(item => item.id === selectedId);
+    snapshot = await post('/api/tickets/' + ticketId + '/draft', useLocal ? { mode: 'mock' } : {});
+    const ticket = snapshot.tickets.find(item => item.id === ticketId);
     byId('draft-panel').outerHTML = draftSection(ticket);
     byId('draft-title').focus({ preventScroll: true });
   } catch (error) {
+    if (error.status === 409) {
+      try {
+        const latest = await request('/api/triage');
+        const current = latest.tickets.find(item => item.id === ticketId);
+        if (!current || current.draft || current.status !== 'pending') {
+          snapshot = latest;
+          render();
+          if (selectedId === ticketId && current?.status === 'pending' && note && byId('review-note')) {
+            byId('review-note').value = note;
+          }
+          announce('Ticket refreshed. Check its latest draft and review status.');
+          (byId('draft-title') ?? byId('incident-title') ?? search).focus({ preventScroll: true });
+          return;
+        }
+      } catch {
+        // Leave the current form intact if refreshing also fails.
+      }
+    }
     feedback.textContent = error.status === 502 && byId('generate-local-draft')
       ? 'The LLM draft is unavailable. Retry it or select Generate local mock draft.'
       : error.message;
