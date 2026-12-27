@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createDraftGenerator, createMockDraft } from '../src/draft.js';
 import { createApp } from '../src/server.js';
+import { alerts } from '../src/catalog.js';
+import { triage } from '../src/triage.js';
 
 test('mock draft cites distinct alerts when they corroborate high-priority signals', () => {
   const draft = createMockDraft({ evidence: [
@@ -23,6 +25,20 @@ function modelResponse(selection) {
     }],
   });
 }
+
+test('oversized provider streams are cancelled before reading the rest', async () => {
+  let cancelled = false;
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array(48 * 1024));
+      controller.enqueue(new Uint8Array(32 * 1024));
+    },
+    cancel() { cancelled = true; },
+  });
+  const generate = createDraftGenerator({ apiKey: 'test-key', fetchResponse: async () => new Response(stream) });
+  await assert.rejects(generate(triage(alerts)[0]), /exceeds the size limit/);
+  assert.equal(cancelled, true);
+});
 
 test('only validated evidence references and playbook steps enter a reviewable LLM draft', async t => {
   let calls = 0;
