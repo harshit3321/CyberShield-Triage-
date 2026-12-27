@@ -1,4 +1,5 @@
 import { evidenceLinkDestinations } from './link-evidence.js';
+import { buildQueueViewSearch, parseQueueView } from './queue-view.js';
 
 const byId = id => document.getElementById(id);
 const metrics = byId('metrics');
@@ -220,14 +221,37 @@ function draftSection(ticket) {
   `;
 }
 
+function currentQueueView() {
+  return { priority: priority.value, status: status.value, channel: channel.value };
+}
+
+function applyQueueView(view) {
+  priority.value = view.priority;
+  status.value = view.status;
+  channel.value = view.channel;
+}
+
+function syncQueueUrl() {
+  const nextSearch = buildQueueViewSearch(location.search, currentQueueView());
+  if (nextSearch !== location.search) {
+    history.replaceState(null, '', location.pathname + nextSearch + location.hash);
+  }
+}
+
 function resetFilters() {
   search.value = '';
   for (const control of [priority, status, channel]) control.value = 'all';
+  syncQueueUrl();
 }
+
+applyQueueView(parseQueueView(location.search));
 
 search.addEventListener('input', () => renderQueue());
 for (const control of [priority, status, channel]) {
-  control.addEventListener('change', () => renderQueue());
+  control.addEventListener('change', () => {
+    syncQueueUrl();
+    renderQueue();
+  });
 }
 clearFilters.addEventListener('click', () => {
   resetFilters();
@@ -464,6 +488,7 @@ detail.addEventListener('submit', async event => {
     const reviewed = snapshot.tickets.find(ticket => ticket.id === selectedId);
     if (status.value !== 'all' && status.value !== 'reviewed' && status.value !== reviewed?.status) {
       status.value = 'all';
+      syncQueueUrl();
     }
     render();
     announce(decision === 'approve' ? 'Ticket approved.' : 'Ticket rejected.');
@@ -476,6 +501,7 @@ detail.addEventListener('submit', async event => {
         if (current && current.status !== 'pending' &&
             status.value !== 'all' && status.value !== 'reviewed' && status.value !== current.status) {
           status.value = 'all';
+          syncQueueUrl();
         }
         render();
         if (current?.status === 'pending' && byId('review-note')) byId('review-note').value = note;
