@@ -120,6 +120,24 @@
         </div>
       </div>
       <p class="history-empty" id="pdf-description" hidden>The PDF includes decision reasons, UTC timestamps, and the reviewed messages.</p>
+      <form id="history-filters" class="history-filters">
+        <label>Decision
+          <select name="decision">
+            <option value="">All decisions</option>
+            <option value="approve">Approved</option>
+            <option value="reject">Rejected</option>
+          </select>
+        </label>
+        <label>From (UTC)
+          <input type="date" name="from">
+        </label>
+        <label>Through (UTC)
+          <input type="date" name="to">
+        </label>
+        <button type="submit" class="secondary">Apply filters</button>
+        <button type="button" class="secondary" id="clear-history-filters">Clear</button>
+      </form>
+      <p id="history-feedback" role="status" aria-live="polite"></p>
       <div id="history-records"></div>
     </dialog>
     <noscript>Enable JavaScript to use the triage console.</noscript>

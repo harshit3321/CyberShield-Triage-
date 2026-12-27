@@ -1,6 +1,7 @@
 import { buffer } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 import { PDFDocument } from 'pdfkit';
+import { reviewFilterLabel } from './review-filters.js';
 
 const font = name => fileURLToPath(new URL('../assets/fonts/' + name + '.otf', import.meta.url));
 const scriptRuns = /([\p{Script=Devanagari}\u0900-\u097F\u200C\u200D]+)/u;
@@ -24,7 +25,7 @@ function evidenceTranscript(reviews) {
   ].join('\n')).join('\n\n----------------------------------------\n\n');
 }
 
-export async function createReviewPdf(reviews) {
+export async function createReviewPdf(reviews, filters = { decision: '', from: '', to: '' }) {
   const doc = new PDFDocument({
     size: 'A4', margins: { top: 77, right: margin, bottom: 47, left: margin },
     autoFirstPage: false, bufferPages: true,
@@ -63,6 +64,7 @@ export async function createReviewPdf(reviews) {
     text('Review history', { size: 26, weight: 'Bold' });
     text(reviews.length + (reviews.length === 1 ? ' saved decision' : ' saved decisions') +
       '  |  Exported ' + dateTime(new Date().toISOString()), { color: palette.muted });
+    text('Selection: ' + reviewFilterLabel(filters), { color: palette.muted });
     if (reviews.length) {
       doc.file(Buffer.from(evidenceTranscript(reviews), 'utf8'), {
         name: 'review-evidence.txt', type: 'text/plain', description: 'Original UTF-8 review reasons and message evidence',

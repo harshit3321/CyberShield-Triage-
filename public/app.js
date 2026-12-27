@@ -267,8 +267,9 @@ function post(path, body = {}) {
   });
 }
 
-openHistory.addEventListener('click', () => {
-  const rows = snapshot.reviewHistory;
+let historyRequest = 0;
+
+function renderHistory(rows) {
   byId('export-history').hidden = !rows.length;
   byId('pdf-description').hidden = !rows.length;
   byId('history-records').innerHTML = rows.length ? `
@@ -280,8 +281,49 @@ openHistory.addEventListener('click', () => {
         <p>${escape(new Date(event.at).toISOString().replace('T', ' ').replace('Z', ' UTC'))}${event.draft ? ' · ' + (event.draft.mode === 'mock' ? 'Mock draft' : 'LLM-assisted draft') : ''}</p>
         <p class="note"><strong>Reason</strong> ${escape(event.note || 'No reason recorded.')}</p>
       </li>`).join('')}</ul>`
-    : '<p class="history-empty">Review decisions will appear here.</p>';
+    : '<p class="history-empty">No decisions match these filters.</p>';
+}
+
+async function loadHistory() {
+  const requestId = ++historyRequest;
+  const fields = new FormData(byId('history-filters'));
+  const from = fields.get('from');
+  const to = fields.get('to');
+  const feedback = byId('history-feedback');
+  if (from && to && from > to) {
+    feedback.textContent = 'The start date must be on or before the end date.';
+    byId('export-history').hidden = true;
+    return;
+  }
+  const query = new URLSearchParams();
+  for (const key of ['decision', 'from', 'to']) {
+    if (fields.get(key)) query.set(key, fields.get(key));
+  }
+  const suffix = query.size ? '?' + query.toString() : '';
+  feedback.textContent = 'Loading review history…';
+  byId('export-history').hidden = true;
+  try {
+    const { reviews } = await request('/api/reviews' + suffix);
+    if (requestId !== historyRequest) return;
+    renderHistory(reviews);
+    byId('export-history').href = '/api/reviews/export.pdf' + suffix;
+    feedback.textContent = reviews.length + (reviews.length === 1 ? ' decision' : ' decisions') + ' shown.';
+  } catch (error) {
+    if (requestId === historyRequest) feedback.textContent = error.message;
+  }
+}
+
+openHistory.addEventListener('click', () => {
   byId('history-dialog').showModal();
+  loadHistory();
+});
+byId('history-filters').addEventListener('submit', event => {
+  event.preventDefault();
+  loadHistory();
+});
+byId('clear-history-filters').addEventListener('click', () => {
+  byId('history-filters').reset();
+  loadHistory();
 });
 
 function syncChannel() {

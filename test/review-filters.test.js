@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { test } from 'node:test';
+import { inflateSync } from 'node:zlib';
+import { createApp } from '../src/server.js';
+import { filterReviews, parseReviewFilters } from '../src/review-filters.js';
+
+function pdfEvidence(bytes) {
+  const pdf = bytes.toString('latin1');
+  const embedded = pdf.slice(pdf.indexOf('/Type /EmbeddedFile'));
+  const stream = /\/Length (\d+)[\s\S]*?stream\r?\n/.exec(embedded);
+  assert.ok(stream, 'PDF contains filtered evidence');
+  const start = stream.index + stream[0].length;
+  return inflateSync(Buffer.from(embedded.slice(start, start + Number(stream[1])), 'latin1')).toString('utf8');
+}
+
+test('UTC day filters validate dates and include both endpoints', () => {
+  const rows = [
+    { decision: 'approve', at: '2026-12-26T23:59:59.000Z' },
+    { decision: 'reject', at: '2026-12-27T00:00:00.000Z' },
+    { decision: 'approve', at: '2026-12-27T23:59:59.000Z' },
+    { decision: 'approve', at: '2026-12-28T00:00:00.000Z' },
+  ];
+  const filters = parseReviewFilters(new URLSearchParams('from=2026-12-27&to=2026-12-27'));
+  assert.deepEqual(filterReviews(rows, filters), rows.slice(1, 3));
+  assert.deepEqual(filterReviews(rows, parseReviewFilters(new URLSearchParams('decision=approve'))),
+    [rows[0], rows[2], rows[3]]);
+  for (const query of [
+    'from=2026-02-30', 'to=2026-12-27T00:00:00Z', 'decision=approved',
+    'from=2026-12-28&to=2026-12-27', 'decision=approve&decision=reject', 'account=other',
+  ]) assert.equal(parseReviewFilters(new URLSearchParams(query)), null, query);
+});
+
+test('filtered history and PDF include only the signed-in account’s matching decisions', async t => {
+  const app = createApp({ generateDraft: null });
+  app.listen(0, '127.0.0.1');
+  await once(app, 'listening');
+  t.after(() => new Promise(resolve => app.close(resolve)));
+  const origin = 'http://127.0.0.1:' + app.address().port;
+  const post = (cookie, path, body) => fetch(origin + path, {
+    method: 'POST',
+    headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const get = (cookie, path) => fetch(origin + path, { headers: { Cookie: cookie } });
+  const account = async email => {
+    const response = await post('', '/api/auth/register',
+      { email, password: 'Filtered history test password' });
+    assert.equal(response.status, 200);
+    return response.headers.get('set-cookie').split(';')[0];
+  };
+  const owner = await account('filters-owner@example.invalid');
+  const other = await account('filters-other@example.invalid');
+  const review = async (cookie, input, decision, note) => {
+    const created = await post(cookie, '/api/alerts', input);
+    assert.equal(created.status, 201);
+    const { selectedId } = await created.json();
+    const drafted = await post(cookie, '/api/tickets/' + selectedId + '/draft', {});
+    const draft = (await drafted.json()).tickets.find(item => item.id === selectedId).draft;
+    assert.equal((await post(cookie, '/api/tickets/' + selectedId + '/review',
+      { decision, note, draftId: draft.id })).status, 200);
+  };
+  await review(owner, { channel: 'email', sender: 'mail@example.invalid', subject: 'Filtered mail',
+    body: 'Owner approved email evidence.' }, 'approve', 'Known sender confirmed.');
+  await review(owner, { channel: 'sms', sender: 'Delivery',
+    body: 'Owner rejected SMS evidence.' }, 'reject', 'Unknown sender.');
+  await review(other, { channel: 'sms', sender: 'Other Desk',
+    body: 'Other account private evidence.' }, 'approve', 'Other account review.');
+
+  const all = await get(owner, '/api/reviews');
+  assert.equal(all.status, 200);
+  assert.equal((await all.json()).reviews.length, 2);
+  const day = new Date().toISOString().slice(0, 10);
+  const query = '?decision=approve&from=' + day + '&to=' + day;
+  const selected = await get(owner, '/api/reviews' + query);
+  assert.equal(selected.status, 200);
+  const rows = (await selected.json()).reviews;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].note, 'Known sender confirmed.');
+  assert.equal(rows[0].details, undefined);
+  const exported = await get(owner, '/api/reviews/export.pdf' + query);
+  assert.equal(exported.status, 200);
+  const evidence = pdfEvidence(Buffer.from(await exported.arrayBuffer()));
+  assert.match(evidence, /Owner approved email evidence/);
+  assert.doesNotMatch(evidence, /Owner rejected SMS evidence/);
+  assert.doesNotMatch(evidence, /Other account private evidence/);
+
+  for (const path of ['/api/reviews', '/api/reviews/export.pdf']) {
+    assert.equal((await get(owner, path + '?from=2026-02-30')).status, 400);
+    assert.equal((await get(owner, path + '?decision=approve&decision=reject')).status, 400);
+    assert.equal((await get('', path + query)).status, 401);
+  }
+  const outside = await get(owner, '/api/reviews?from=2100-01-01');
+  assert.deepEqual((await outside.json()).reviews, []);
+});

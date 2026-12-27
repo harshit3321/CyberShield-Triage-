@@ -8,6 +8,7 @@ import { deploymentConfig, parsePublicOrigin } from './deployment.js';
 import { createDraftGenerator, createMockDraft } from './draft.js';
 import { loadProjectEnv } from './env.js';
 import { createReviewPdf } from './review-pdf.js';
+import { filterReviews, parseReviewFilters } from './review-filters.js';
 import { createTicketPdf } from './ticket-pdf.js';
 import { openStore } from './store.js';
 import { formatTicketReport } from './ticket-report.js';
@@ -153,14 +154,19 @@ export function createApp({ generateDraft = createDraftGenerator(), databasePath
     const reportPath = request.method === 'GET' && /^\/api\/tickets\/([a-z0-9-]+)\/report\.txt$/.exec(path);
     const ticketPdfPath = request.method === 'GET' && /^\/api\/tickets\/([a-z0-9-]+)\/report\.pdf$/.exec(path);
     const queueRequest = request.method === 'GET' && path === '/api/triage';
+    const reviewList = request.method === 'GET' && path === '/api/reviews';
     const reviewExport = request.method === 'GET' && path === '/api/reviews/export.pdf';
     const ticketRequest = request.method === 'POST' && (ticketPath || path === '/api/demo/reset' || path === '/api/alerts');
-    if (!queueRequest && !reviewExport && !reportPath && !ticketPdfPath && !ticketRequest) {
+    if (!queueRequest && !reviewList && !reviewExport && !reportPath && !ticketPdfPath && !ticketRequest) {
       return reply(response, 404, { error: 'This operation is unavailable in the demo.' });
     }
     if (!account) return reply(response, 401, { error: 'Sign in to open the triage workspace.' });
-    if (reviewExport) {
-      const pdf = await createReviewPdf(store.reviews(account.id, { includeEvidence: true }));
+    if (reviewList || reviewExport) {
+      const filters = parseReviewFilters(url.searchParams);
+      if (!filters) return reply(response, 400, { error: 'Choose a valid decision and UTC date range.' });
+      const reviews = filterReviews(store.reviews(account.id, { includeEvidence: reviewExport }), filters);
+      if (reviewList) return reply(response, 200, { reviews });
+      const pdf = await createReviewPdf(reviews, filters);
       return download(response, 'application/pdf', 'cybershield-review-history.pdf', pdf);
     }
     if (reportPath) {
