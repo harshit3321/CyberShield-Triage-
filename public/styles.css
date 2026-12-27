@@ -170,6 +170,8 @@ summary { cursor: pointer; font-weight: 630; font-size: .85rem; }
 textarea { display: block; resize: vertical; margin: 5px 0 9px; }
 .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .empty { color: var(--muted); padding: 15px; margin: 0; font-size: .85rem; }
+.empty-state { display: grid; gap: 10px; justify-items: start; overflow-wrap: anywhere; }
+.empty-state p { margin: 0; }
 #message { color: var(--good); background: var(--good-bg); border-left: 3px solid #76cdb7; padding: 9px 12px; font-size: .88rem; }
 #message.error { color: var(--bad); background: var(--bad-bg); border-color: #ed9aa4; }
 

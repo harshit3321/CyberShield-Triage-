@@ -1,4 +1,13 @@
 import { evidenceLinkDestinations } from './link-evidence.js';
+import {
+  buildQueueViewSearch,
+  describeQueueCount,
+  filterAndSortTickets,
+  hasActiveQueueFilters,
+  nextPendingTicket,
+  parseQueueView,
+  shouldConfirmNoteDiscard,
+} from './queue-view.js';
 
 const byId = id => document.getElementById(id);
 const metrics = byId('metrics');
@@ -15,6 +24,7 @@ const search = byId('ticket-search');
 const priority = byId('ticket-priority');
 const status = byId('ticket-status');
 const channel = byId('ticket-channel');
+const sort = byId('ticket-sort');
 const clearFilters = byId('clear-filters');
 const refreshQueue = byId('refresh-queue');
 const nextPending = byId('next-pending');
@@ -48,26 +58,20 @@ function announce(value = '', error = false) {
 }
 
 function getVisibleTickets() {
-  const terms = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return snapshot.tickets.filter(ticket => {
-    if (priority.value !== 'all' && ticket.priority !== priority.value) return false;
-    const ticketChannel = ticket.custom ? ticket.channel : 'sample';
-    if (channel.value !== 'all' && ticketChannel !== channel.value) return false;
-    if (status.value === 'reviewed' && ticket.status === 'pending') return false;
-    if (status.value !== 'reviewed' && status.value !== 'all' && ticket.status !== status.value) return false;
-    if (!terms.length) return true;
-    const text = [
-      ticket.ticketId, ticket.title, ticket.classification,
-      ...ticket.evidence.flatMap(alert => [alert.id, alert.sender, alert.subject, alert.body]),
-    ].join(' ').toLowerCase();
-    return terms.every(term => text.includes(term));
-  });
+  return filterAndSortTickets(snapshot.tickets, currentQueueView(), search.value);
 }
 
-function nextPendingTicket(visible) {
-  const index = visible.findIndex(ticket => ticket.id === selectedId);
-  const ordered = [...visible.slice(index + 1), ...visible.slice(0, Math.max(index, 0))];
-  return ordered.find(ticket => ticket.status === 'pending');
+function renderEmptyState(hasAnyTickets, activeFilters, searchText) {
+  if (!hasAnyTickets) {
+    return '<div class="empty empty-state"><p>No incident tickets in this workspace yet. Use Check a message or Reset demo alerts to add one.</p></div>';
+  }
+  const detailText = searchText
+    ? `No tickets match "${escape(searchText)}" with the current filters.`
+    : 'No tickets match the current filters.';
+  const recovery = activeFilters || searchText
+    ? '<button type="button" class="secondary" data-action="clear-queue-view">Clear search and filters</button>'
+    : '';
+  return `<div class="empty empty-state"><p>${detailText}</p>${recovery}</div>`;
 }
 
 function renderQueue(refreshDetail = false) {
@@ -75,7 +79,11 @@ function renderQueue(refreshDetail = false) {
   const previousId = selectedId;
   const selected = visible.find(ticket => ticket.id === previousId) ?? visible[0];
   selectedId = selected?.id;
-  nextPending.disabled = !nextPendingTicket(visible);
+  nextPending.disabled = !nextPendingTicket(visible, selectedId);
+
+  const hasAnyTickets = snapshot.tickets.length > 0;
+  const searchText = search.value.trim();
+  const activeFilters = hasActiveQueueFilters(currentQueueView());
 
   list.innerHTML = visible.length ? visible.map(ticket => `
     <button type="button" class="incident" data-id="${escape(ticket.id)}" aria-pressed="${ticket.id === selectedId}">
@@ -84,13 +92,17 @@ function renderQueue(refreshDetail = false) {
       <strong>${escape(ticket.title)}</strong>
       <span class="incident-meta">${ticket.custom ? ticket.channel === 'email' ? 'Email' : 'SMS' : ticket.evidence.length + ' sample ' + (ticket.evidence.length === 1 ? 'alert' : 'alerts')} <span aria-hidden="true">·</span> ${statusLabels[ticket.status]}</span>
     </button>
-  `).join('') : '<p class="empty">No tickets match your search and filters.</p>';
-  const count = `${visible.length} of ${snapshot.tickets.length} tickets`;
+  `).join('') : renderEmptyState(hasAnyTickets, activeFilters, searchText);
+  const count = describeQueueCount(visible.length, snapshot.tickets.length);
   if (byId('ticket-count').textContent !== count) byId('ticket-count').textContent = count;
-  clearFilters.hidden = !search.value && [priority, status, channel].every(control => control.value === 'all');
+  clearFilters.hidden = !search.value && !activeFilters;
 
   if (refreshDetail || selectedId !== previousId) {
-    detail.innerHTML = selected ? ticketDetail(selected) : '<p class="empty">Clear or adjust the filters to see a ticket.</p>';
+    detail.innerHTML = selected
+      ? ticketDetail(selected)
+      : hasAnyTickets
+        ? '<p class="empty">Clear search or adjust the filters to see a ticket.</p>'
+        : '<p class="empty">Analyze a message or reset demo alerts to begin reviewing.</p>';
   }
 }
 
@@ -220,60 +232,160 @@ function draftSection(ticket) {
   `;
 }
 
+function currentQueueView() {
+  return { priority: priority.value, status: status.value, channel: channel.value, sort: sort.value };
+}
+
+function applyQueueView(view) {
+  priority.value = view.priority;
+  status.value = view.status;
+  channel.value = view.channel;
+  sort.value = view.sort;
+}
+
+function syncQueueUrl() {
+  const nextSearch = buildQueueViewSearch(location.search, currentQueueView());
+  if (nextSearch !== location.search) {
+    history.replaceState(null, '', location.pathname + nextSearch + location.hash);
+  }
+}
+
 function resetFilters() {
   search.value = '';
   for (const control of [priority, status, channel]) control.value = 'all';
+  sort.value = 'default';
+  syncQueueUrl();
 }
+
+applyQueueView(parseQueueView(location.search));
+
+function confirmNoteDiscardIfNeeded(nextId) {
+  const note = byId('review-note')?.value ?? '';
+  if (!shouldConfirmNoteDiscard(note, selectedId, nextId)) return true;
+  return confirm('Leave this ticket and discard the unsaved review reason?');
+}
+
+function wouldSelectionChange() {
+  const visible = getVisibleTickets();
+  const next = visible.find(ticket => ticket.id === selectedId) ?? visible[0];
+  return next?.id;
+}
+
+const sortLabels = {
+  default: 'default order',
+  priority: 'highest priority first',
+  oldest: 'oldest first',
+  newest: 'newest first',
+};
 
 search.addEventListener('input', () => renderQueue());
-for (const control of [priority, status, channel]) {
-  control.addEventListener('change', () => renderQueue());
+for (const control of [priority, status, channel, sort]) {
+  control.addEventListener('change', () => {
+    const previousId = selectedId;
+    const nextId = wouldSelectionChange();
+    if (!confirmNoteDiscardIfNeeded(nextId)) {
+      applyQueueView(parseQueueView(location.search));
+      return;
+    }
+    syncQueueUrl();
+    renderQueue();
+    if (control === sort) {
+      announce(`Sorted by ${sortLabels[sort.value] ?? 'default order'}.`);
+    } else if (selectedId !== previousId && selectedId) {
+      const title = snapshot.tickets.find(ticket => ticket.id === selectedId)?.ticketId;
+      if (title) announce(`Showing ${title}.`);
+    }
+  });
 }
-clearFilters.addEventListener('click', () => {
-  resetFilters();
+function clearQueueView() {
+  const previousView = currentQueueView();
+  const previousSearch = search.value;
+  search.value = '';
+  for (const control of [priority, status, channel]) control.value = 'all';
+  sort.value = 'default';
+  const nextId = wouldSelectionChange();
+  if (!confirmNoteDiscardIfNeeded(nextId)) {
+    search.value = previousSearch;
+    applyQueueView(previousView);
+    return;
+  }
+  syncQueueUrl();
   renderQueue();
+  announce('Search and filters cleared.');
   search.focus();
-});
+}
+
+clearFilters.addEventListener('click', clearQueueView);
 
 refreshQueue.addEventListener('click', async () => {
-  const note = byId('review-note')?.value;
+  const previousId = selectedId;
+  const note = byId('review-note')?.value ?? '';
   setLocked(true);
   try {
     snapshot = await request('/api/triage');
     render();
-    if (note && byId('review-note')) byId('review-note').value = note;
+    if (note && selectedId === previousId && byId('review-note')) {
+      byId('review-note').value = note;
+    }
     announce('Queue refreshed.');
   } catch (error) {
     announce(error.message, true);
   } finally {
     setLocked(false);
+    if (refreshQueue.isConnected) refreshQueue.focus();
   }
 });
 
-function openTicket(id) {
+function openTicket(id, announceMove = false) {
+  if (!confirmNoteDiscardIfNeeded(id)) return false;
   selectedId = id;
-  announce();
+  if (announceMove) {
+    const ticket = snapshot.tickets.find(item => item.id === id);
+    announce(ticket ? `Opened pending ticket ${ticket.ticketId}.` : '');
+  } else {
+    announce();
+  }
   renderQueue(true);
-  byId('incident-title').focus({ preventScroll: true });
+  byId('incident-title')?.focus({ preventScroll: true });
   if (matchMedia('(max-width: 760px)').matches) detail.scrollIntoView({ block: 'start' });
+  return true;
 }
 
 list.addEventListener('click', event => {
+  if (event.target.closest('[data-action="clear-queue-view"]')) {
+    clearQueueView();
+    return;
+  }
   const button = event.target.closest('[data-id]');
-  if (button) openTicket(button.dataset.id);
+  if (button && button.dataset.id !== selectedId) openTicket(button.dataset.id);
+});
+
+list.addEventListener('keydown', event => {
+  const current = event.target.closest('[data-id]');
+  if (!current || event.altKey || event.ctrlKey || event.metaKey) return;
+  const buttons = [...list.querySelectorAll('button[data-id]')];
+  const index = buttons.indexOf(current);
+  if (index === -1 || !buttons.length) return;
+  let targetIndex = null;
+  if (event.key === 'ArrowDown') targetIndex = (index + 1) % buttons.length;
+  else if (event.key === 'ArrowUp') targetIndex = (index - 1 + buttons.length) % buttons.length;
+  else if (event.key === 'Home') targetIndex = 0;
+  else if (event.key === 'End') targetIndex = buttons.length - 1;
+  if (targetIndex === null) return;
+  event.preventDefault();
+  buttons[targetIndex].focus();
 });
 
 nextPending.addEventListener('click', () => {
-  const ticket = nextPendingTicket(getVisibleTickets());
+  const ticket = nextPendingTicket(getVisibleTickets(), selectedId);
   if (!ticket) return;
-  if (byId('review-note')?.value.trim() && !confirm('Leave this ticket and discard the unsaved review reason?')) return;
-  openTicket(ticket.id);
+  openTicket(ticket.id, true);
 });
 
 function setLocked(locked) {
   for (const button of document.querySelectorAll('button')) button.disabled = locked;
-  if (!locked && snapshot) nextPending.disabled = !nextPendingTicket(getVisibleTickets());
-  for (const control of [search, priority, status, channel]) control.disabled = locked;
+  if (!locked && snapshot) nextPending.disabled = !nextPendingTicket(getVisibleTickets(), selectedId);
+  for (const control of [search, priority, status, channel, sort]) control.disabled = locked;
   const note = byId('review-note');
   if (note) note.readOnly = locked;
 }
@@ -464,6 +576,7 @@ detail.addEventListener('submit', async event => {
     const reviewed = snapshot.tickets.find(ticket => ticket.id === selectedId);
     if (status.value !== 'all' && status.value !== 'reviewed' && status.value !== reviewed?.status) {
       status.value = 'all';
+      syncQueueUrl();
     }
     render();
     announce(decision === 'approve' ? 'Ticket approved.' : 'Ticket rejected.');
@@ -476,6 +589,7 @@ detail.addEventListener('submit', async event => {
         if (current && current.status !== 'pending' &&
             status.value !== 'all' && status.value !== 'reviewed' && status.value !== current.status) {
           status.value = 'all';
+          syncQueueUrl();
         }
         render();
         if (current?.status === 'pending' && byId('review-note')) byId('review-note').value = note;
