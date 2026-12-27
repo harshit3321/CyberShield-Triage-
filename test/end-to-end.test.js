@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { inflateSync } from 'node:zlib';
+import { test } from 'node:test';
+import { createApp } from '../src/server.js';
+
+function attachedEvidence(pdf) {
+  const contents = pdf.toString('latin1');
+  assert.match(contents, /^%PDF-/);
+  assert.match(contents, /\/Type \/EmbeddedFile/);
+  assert.match(contents, /\/F \(review-evidence\.txt\)/);
+  const stream = /\/Type \/EmbeddedFile[\s\S]*?stream\r?\n([\s\S]*?)\r?\nendstream/.exec(contents)?.[1];
+  assert.ok(stream, 'The PDF includes an evidence attachment');
+  return inflateSync(Buffer.from(stream, 'latin1')).toString('utf8');
+}
+
+test('Email and SMS move from submission through mock draft and human approval to PDF evidence', async t => {
+  const server = createApp({ generateDraft: null });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  let cookie = '';
+
+  const post = (path, body) => fetch(origin + path, {
+    method: 'POST',
+    headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const queue = async () => {
+    const response = await fetch(origin + '/api/triage', { headers: { Cookie: cookie } });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+
+  const session = await post('/api/auth/demo', {});
+  assert.equal(session.status, 200);
+  cookie = session.headers.get('set-cookie').split(';')[0];
+  assert.equal((await queue()).draftMode, 'mock');
+
+  const cases = [
+    {
+      input: {
+        channel: 'email', sender: 'payroll@example.invalid',
+        subject: 'Payroll verification', body: 'Enter your password to keep payroll access.',
+      },
+      reason: 'Payroll team confirmed this was suspicious.',
+    },
+    {
+      input: {
+        channel: 'sms', sender: 'Parcel Desk',
+        body: 'Urgent: click the link to confirm delivery before it expires today.',
+      },
+      reason: 'Parcel Desk confirmed this text was suspicious.',
+    },
+  ];
+
+  for (const { input, reason } of cases) {
+    const created = await post('/api/alerts', input);
+    assert.equal(created.status, 201);
+    const { selectedId } = await created.json();
+    const pending = (await queue()).tickets.find(ticket => ticket.id === selectedId);
+    assert.equal(pending.channel, input.channel);
+    assert.equal(pending.status, 'pending');
+    assert.equal(pending.review, null);
+    assert.equal(pending.evidence[0].body, input.body);
+
+    const generated = await post('/api/tickets/' + selectedId + '/draft', {});
+    assert.equal(generated.status, 200);
+    const draft = (await generated.json()).tickets.find(ticket => ticket.id === selectedId).draft;
+    assert.equal(draft.mode, 'mock');
+    assert.ok(draft.rationale.length);
+    assert.ok(draft.focusStep >= 1 && draft.focusStep <= pending.playbook.steps.length);
+    assert.equal((await queue()).tickets.find(ticket => ticket.id === selectedId).status, 'pending');
+
+    const decision = await post('/api/tickets/' + selectedId + '/review', {
+      decision: 'approve', note: reason, draftId: draft.id,
+    });
+    assert.equal(decision.status, 200);
+    const reviewed = (await decision.json()).tickets.find(ticket => ticket.id === selectedId);
+    assert.equal(reviewed.status, 'approved');
+    assert.equal(reviewed.review.note, reason);
+    assert.equal(reviewed.review.draftId, draft.id);
+    assert.ok(reviewed.review.at);
+  }
+
+  const history = (await queue()).reviewHistory;
+  assert.equal(history.length, 2);
+  assert.deepEqual(history.map(item => item.note).sort(), cases.map(item => item.reason).sort());
+  const response = await fetch(origin + '/api/reviews/export.pdf', { headers: { Cookie: cookie } });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'application/pdf');
+  const evidence = attachedEvidence(Buffer.from(await response.arrayBuffer()));
+  for (const { input, reason } of cases) {
+    assert.ok(evidence.includes(input.body), 'PDF attachment includes the original message');
+    assert.ok(evidence.includes('Decision: Approved'), 'PDF attachment includes the human decision');
+    assert.ok(evidence.includes('Reason: ' + reason), 'PDF attachment includes the reviewer reason');
+  }
+  assert.equal([...evidence.matchAll(/Decision: Approved/g)].length, 2);
+});
