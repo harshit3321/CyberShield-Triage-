@@ -40,6 +40,33 @@ test('oversized provider streams are cancelled before reading the rest', async (
   assert.equal(cancelled, true);
 });
 
+test('provider errors release their response stream and allow a fresh draft request', async () => {
+  const ticket = triage(alerts)[0];
+  let calls = 0;
+  let cancellations = 0;
+  const generate = createDraftGenerator({
+    apiKey: 'test-key',
+    async fetchResponse() {
+      calls++;
+      if (calls === 1) {
+        return new Response(new ReadableStream({
+          cancel() { cancellations++; },
+        }), { status: 429 });
+      }
+      if (calls === 2) return new Response(null, { status: 503 });
+      return modelResponse({ observationIds: ['ALT-101-O2'], focusStep: '1' });
+    },
+  });
+
+  await assert.rejects(generate(ticket), /Model request failed/);
+  assert.equal(cancellations, 1);
+  await assert.rejects(generate(ticket), /Model request failed/);
+  const draft = await generate(ticket);
+  assert.equal(draft.rationale[0].alertId, 'ALT-101');
+  assert.equal(draft.focusStep, 1);
+  assert.equal(calls, 3);
+});
+
 test('only validated evidence references and playbook steps enter a reviewable LLM draft', async t => {
   let calls = 0;
   let resolveModel;

@@ -132,7 +132,12 @@ export function createDraftGenerator({
         text: { format: { type: 'json_schema', name: 'ticket_draft', strict: true, schema } },
       }),
     });
-    if (!response.ok) throw new Error('Model request failed');
+    if (!response.ok) {
+      // Error bodies are unused. Release the stream instead of leaving the
+      // provider connection occupied while the reviewer retries.
+      await response.body?.cancel().catch(() => {});
+      throw new Error('Model request failed');
+    }
 
     const selection = parseSelection(await readModelResponse(response));
     const ids = selection?.observationIds;
