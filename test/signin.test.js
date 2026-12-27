@@ -239,3 +239,95 @@ test('server auth validation matches client rules for email and password length'
   assert.equal(longPassword.status, 400);
   assert.equal((await longPassword.json()).error, 'Password must be between 10 and 128 characters.');
 });
+
+test('failed login shows loading state, blocks duplicate submits, preserves email, clears password, and focuses password', async () => {
+  const dom = createSignInDom();
+  const authRequests = [];
+  let resolveLogin;
+
+  await initSignIn({
+    doc: dom.doc,
+    loc: { pathname: '/login/email', search: '', replace() { throw new Error('Should not redirect'); } },
+    fetchFn: (url, options) => {
+      if (url === '/api/auth/options') return Promise.resolve(jsonResponse(200, { draftMode: 'mock', googleAvailable: false }));
+      authRequests.push({ url, body: JSON.parse(options.body) });
+      return new Promise(resolve => { resolveLogin = resolve; });
+    },
+  });
+
+  dom.emailInput.value = '  reviewer@example.com  ';
+  dom.passwordInput.value = 'WrongPassword123';
+  const pending = dom.panel.dispatch('submit', { target: dom.form });
+
+  assert.equal(dom.form.getAttribute('aria-busy'), 'true');
+  assert.equal(dom.submitButton.disabled, true);
+  assert.equal(dom.submitButton.getAttribute('aria-busy'), 'true');
+  assert.equal(dom.submitButton.textContent, 'Signing in…');
+  assert.equal(dom.emailInput.disabled, true);
+  assert.equal(dom.passwordInput.disabled, true);
+  assert.equal(dom.message.textContent, 'Signing in…');
+  assert.equal(dom.message.getAttribute('role'), 'status');
+  assert.equal(dom.message.getAttribute('aria-live'), 'polite');
+  assert.equal(dom.message.classList.contains('error'), false);
+
+  await dom.panel.dispatch('submit', { target: dom.form });
+  assert.equal(authRequests.length, 1);
+  assert.deepEqual(authRequests[0], {
+    url: '/api/auth/login',
+    body: { email: 'reviewer@example.com', password: 'WrongPassword123' },
+  });
+
+  resolveLogin(jsonResponse(401, { error: 'Email or password is incorrect.' }));
+  await pending;
+
+  assert.equal(dom.form.getAttribute('aria-busy'), null);
+  assert.equal(dom.submitButton.disabled, false);
+  assert.equal(dom.submitButton.textContent, 'Sign in');
+  assert.equal(dom.emailInput.disabled, false);
+  assert.equal(dom.passwordInput.disabled, false);
+  assert.equal(dom.emailInput.value, '  reviewer@example.com  ');
+  assert.equal(dom.passwordInput.value, '');
+  assert.equal(dom.doc.activeElement, dom.passwordInput);
+  assert.equal(dom.message.textContent, 'Email or password is incorrect.');
+  assert.equal(dom.message.getAttribute('role'), 'alert');
+  assert.equal(dom.message.getAttribute('aria-live'), 'assertive');
+  assert.equal(dom.message.classList.contains('error'), true);
+});
+
+test('failed registration preserves email, clears password, and successful login redirects cleanly', async () => {
+  const registerDom = createSignInDom();
+  await initSignIn({
+    doc: registerDom.doc,
+    loc: { pathname: '/register', search: '', replace() { throw new Error('Should not redirect'); } },
+    fetchFn: async url => url === '/api/auth/options'
+      ? jsonResponse(200, { draftMode: 'mock', googleAvailable: false })
+      : jsonResponse(409, { error: 'Use the email sign-in page for this account.' }),
+  });
+
+  registerDom.emailInput.value = 'existing@example.com';
+  registerDom.passwordInput.value = 'ValidPassword123';
+  await registerDom.panel.dispatch('submit', { target: registerDom.form });
+
+  assert.equal(registerDom.emailInput.value, 'existing@example.com');
+  assert.equal(registerDom.passwordInput.value, '');
+  assert.equal(registerDom.submitButton.textContent, 'Create account');
+  assert.equal(registerDom.submitButton.disabled, false);
+  assert.equal(registerDom.doc.activeElement, registerDom.passwordInput);
+  assert.equal(registerDom.message.textContent, 'Use the email sign-in page for this account.');
+
+  const loginDom = createSignInDom();
+  const redirects = [];
+  await initSignIn({
+    doc: loginDom.doc,
+    loc: { pathname: '/login/email', search: '', replace: target => redirects.push(target) },
+    fetchFn: async url => url === '/api/auth/options'
+      ? jsonResponse(200, { draftMode: 'live', googleAvailable: true })
+      : jsonResponse(200, {}),
+  });
+
+  loginDom.emailInput.value = 'reviewer@example.com';
+  loginDom.passwordInput.value = 'ValidPassword123';
+  await loginDom.panel.dispatch('submit', { target: loginDom.form });
+  assert.deepEqual(redirects, ['/']);
+  assert.equal(loginDom.message.hidden, true);
+});

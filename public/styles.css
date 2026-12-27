@@ -191,7 +191,7 @@ dialog::backdrop { background: #060817bc; }
 .history-list li > div { display: flex; justify-content: space-between; align-items: center; gap: 9px; margin-bottom: 4px; }
 .history-list p, .history-empty { color: var(--muted); font-size: .83rem; margin: 5px 0 0; }
 #alert-form > p { color: var(--muted); font-size: .87rem; }
-#alert-form #alert-feedback, #signin-message { color: var(--bad); }
+#alert-form #alert-feedback { color: var(--bad); }
 #alert-form label:not(.channel label), .signin-form label { display: block; margin: 11px 0 4px; font-weight: 650; font-size: .85rem; }
 #alert-form textarea { margin-bottom: 13px; }
 .channel { padding: 0; border: 0; margin: 0; }
@@ -234,11 +234,13 @@ dialog::backdrop { background: #060817bc; }
 .demo-entry { margin: 0 0 8px; }
 .signin-form small { display: block; color: var(--muted); margin-top: 7px; line-height: 1.45; }
 .signin-form input[aria-invalid="true"] { border-color: #ed9aa4; }
+.signin-form input:disabled { opacity: .65; cursor: wait; }
 .signin-content .field-error { color: var(--bad); font-size: .8rem; margin: 5px 0 0; line-height: 1.4; }
 .signin-form .primary { width: 100%; margin-top: 13px; }
 .back-link { font-size: .82rem; }
 .signin-content .signin-switch, #signin-message { margin-top: 13px; font-size: .85rem; }
-#signin-message { background: var(--bad-bg); border-left: 3px solid #ed9aa4; padding: 8px 10px; }
+#signin-message { color: var(--ink); background: var(--accent-soft); border-left: 3px solid var(--accent); padding: 8px 10px; }
+#signin-message.error { color: var(--bad); background: var(--bad-bg); border-left-color: #ed9aa4; }
 
 @media (max-width: 840px) {
   .masthead-inner, main { padding-left: 15px; padding-right: 15px; }

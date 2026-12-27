@@ -24,6 +24,18 @@ export function validateEmailAuth(email, password) {
   };
 }
 
+function loadingTextForRoute(route) {
+  if (route === '/api/auth/register') return 'Creating account…';
+  if (route === '/api/auth/login') return 'Signing in…';
+  return 'Starting demo session…';
+}
+
+function fallbackErrorForRoute(route) {
+  if (route === '/api/auth/register') return 'Unable to create your account. Please try again.';
+  if (route === '/api/auth/login') return 'Unable to sign in. Please try again.';
+  return 'Unable to start the demo session. Please try again.';
+}
+
 function emailForm(registering) {
   return `
     ${back}
@@ -53,9 +65,21 @@ export async function initSignIn({
   const message = doc.getElementById('signin-message');
   const path = loc.pathname;
 
-  function showMessage(value) {
+  function clearMessage() {
+    message.textContent = '';
+    message.hidden = true;
+    message.classList.remove('error');
+    message.setAttribute('role', 'status');
+    message.setAttribute('aria-live', 'polite');
+  }
+
+  function showMessage(value, kind = 'status') {
+    const isError = kind === 'error';
     message.textContent = value;
     message.hidden = false;
+    message.classList.toggle('error', isError);
+    message.setAttribute('role', isError ? 'alert' : 'status');
+    message.setAttribute('aria-live', isError ? 'assertive' : 'polite');
   }
 
   function setFieldError(input, errorNode, baseDescribedBy, errorText) {
@@ -125,9 +149,12 @@ export async function initSignIn({
   panel.addEventListener('submit', async event => {
     event.preventDefault();
     const form = event.target;
+    if (form.getAttribute('aria-busy') === 'true') return;
+
     const route = form.dataset.route;
     const isEmailForm = route === '/api/auth/login' || route === '/api/auth/register';
     const button = form.querySelector('button');
+    const loadingText = loadingTextForRoute(route);
     let payload = {};
 
     if (isEmailForm) {
@@ -135,7 +162,7 @@ export async function initSignIn({
       setFieldError(emailInput, emailError, '', errors.email);
       setFieldError(passwordInput, passwordError, 'password-help', errors.password);
       if (errors.email || errors.password) {
-        showMessage('Fix the highlighted fields and try again.');
+        showMessage('Fix the highlighted fields and try again.', 'error');
         if (errors.email) emailInput.focus();
         else passwordInput.focus();
         return;
@@ -143,19 +170,38 @@ export async function initSignIn({
       payload = { email: emailInput.value.trim(), password: passwordInput.value };
     }
 
+    const originalLabel = button.textContent;
+    form.setAttribute('aria-busy', 'true');
     button.disabled = true;
-    message.hidden = true;
+    button.setAttribute('aria-busy', 'true');
+    button.textContent = loadingText;
+    if (isEmailForm) {
+      emailInput.disabled = true;
+      passwordInput.disabled = true;
+    }
+    showMessage(loadingText, 'status');
+
     try {
       const response = await fetchFn(route, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || fallbackErrorForRoute(route));
+      clearMessage();
       loc.replace('/');
     } catch (error) {
-      showMessage(error.message);
+      showMessage(error?.message || fallbackErrorForRoute(route), 'error');
+      form.removeAttribute('aria-busy');
       button.disabled = false;
+      button.removeAttribute('aria-busy');
+      button.textContent = originalLabel;
+      if (isEmailForm) {
+        emailInput.disabled = false;
+        passwordInput.disabled = false;
+        passwordInput.value = '';
+        passwordInput.focus();
+      }
     }
   });
 }
