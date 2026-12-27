@@ -223,7 +223,10 @@ function draftSection(ticket) {
   ` : '';
   const draftButton = !draft && ticket.status === 'pending'
     ? `<p>${t(mock ? 'This draft uses local rules and the selected trusted playbook.' : 'Generating a draft sends this ticket’s synthetic evidence to OpenAI.')}</p>
-       <button type="button" class="secondary" id="generate-draft">${t(mock ? 'Generate mock draft' : 'Generate LLM draft')}</button>`
+       <div class="actions">
+         <button type="button" class="secondary" id="generate-draft">${t(mock ? 'Generate mock draft' : 'Generate LLM draft')}</button>
+         ${mock ? '' : `<button type="button" class="secondary" id="generate-local-draft">${t('Generate local mock draft')}</button>`}
+       </div>`
     : '';
   return `
     <section class="section draft" id="draft-panel">
@@ -588,20 +591,43 @@ signout.addEventListener('click', async () => {
 });
 
 detail.addEventListener('click', async event => {
-  if (event.target.id !== 'generate-draft') return;
-  const button = event.target;
+  const button = event.target.closest('#generate-draft, #generate-local-draft');
+  if (!button) return;
+  const useLocal = button.id === 'generate-local-draft';
   const feedback = byId('draft-feedback');
+  const ticketId = selectedId;
+  const note = byId('review-note')?.value;
   setLocked(true);
   feedback.classList.remove('error');
   feedback.textContent = t('Generating a draft from the alert evidence…');
   try {
-    snapshot = await post('/api/tickets/' + selectedId + '/draft');
-    const ticket = snapshot.tickets.find(item => item.id === selectedId);
+    snapshot = await post('/api/tickets/' + ticketId + '/draft', useLocal ? { mode: 'mock' } : {});
+    const ticket = snapshot.tickets.find(item => item.id === ticketId);
     byId('draft-panel').outerHTML = draftSection(ticket);
     byId('solution-panel').outerHTML = solutionSection(ticket);
     byId('draft-title').focus({ preventScroll: true });
   } catch (error) {
-    feedback.textContent = t(error.message);
+    if (error.status === 409) {
+      try {
+        const latest = await request('/api/triage');
+        const current = latest.tickets.find(item => item.id === ticketId);
+        if (!current || current.draft || current.status !== 'pending') {
+          snapshot = latest;
+          render();
+          if (selectedId === ticketId && current?.status === 'pending' && note && byId('review-note')) {
+            byId('review-note').value = note;
+          }
+          announce('Ticket refreshed. Check its latest draft and review status.');
+          (byId('draft-title') ?? byId('incident-title') ?? search).focus({ preventScroll: true });
+          return;
+        }
+      } catch {
+        // Leave the current form intact if refreshing also fails.
+      }
+    }
+    feedback.textContent = t(error.status === 502 && byId('generate-local-draft')
+      ? 'The LLM draft is unavailable. Retry it or select Generate local mock draft.'
+      : error.message);
     feedback.classList.add('error');
   } finally {
     setLocked(false);

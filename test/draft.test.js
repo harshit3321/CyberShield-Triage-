@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createDraftGenerator, createMockDraft } from '../src/draft.js';
 import { createApp } from '../src/server.js';
+import { alerts } from '../src/catalog.js';
+import { triage } from '../src/triage.js';
 
 test('mock draft cites distinct alerts when they corroborate high-priority signals', () => {
   const draft = createMockDraft({ evidence: [
@@ -23,6 +25,47 @@ function modelResponse(selection) {
     }],
   });
 }
+
+test('oversized provider streams are cancelled before reading the rest', async () => {
+  let cancelled = false;
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array(48 * 1024));
+      controller.enqueue(new Uint8Array(32 * 1024));
+    },
+    cancel() { cancelled = true; },
+  });
+  const generate = createDraftGenerator({ apiKey: 'test-key', fetchResponse: async () => new Response(stream) });
+  await assert.rejects(generate(triage(alerts)[0]), /exceeds the size limit/);
+  assert.equal(cancelled, true);
+});
+
+test('provider errors release their response stream and allow a fresh draft request', async () => {
+  const ticket = triage(alerts)[0];
+  let calls = 0;
+  let cancellations = 0;
+  const generate = createDraftGenerator({
+    apiKey: 'test-key',
+    async fetchResponse() {
+      calls++;
+      if (calls === 1) {
+        return new Response(new ReadableStream({
+          cancel() { cancellations++; },
+        }), { status: 429 });
+      }
+      if (calls === 2) return new Response(null, { status: 503 });
+      return modelResponse({ observationIds: ['ALT-101-O2'], focusStep: '1' });
+    },
+  });
+
+  await assert.rejects(generate(ticket), /Model request failed/);
+  assert.equal(cancellations, 1);
+  await assert.rejects(generate(ticket), /Model request failed/);
+  const draft = await generate(ticket);
+  assert.equal(draft.rationale[0].alertId, 'ALT-101');
+  assert.equal(draft.focusStep, 1);
+  assert.equal(calls, 3);
+});
 
 test('only validated evidence references and playbook steps enter a reviewable LLM draft', async t => {
   let calls = 0;
@@ -76,6 +119,8 @@ test('only validated evidence references and playbook steps enter a reviewable L
   const path = '/api/tickets/' + getTicket(initial).id;
 
   assert.equal((await post(path + '/draft', { body: 'unbundled evidence' })).status, 400);
+  assert.equal((await post(path + '/draft', { mode: 'live' })).status, 400);
+  assert.equal((await post(path + '/draft', { mode: 'mock', evidence: [] })).status, 400);
   assert.equal(calls, 0);
   for (let attempt = 0; attempt < 3; attempt++) {
     assert.equal((await post(path + '/draft', {})).status, 502);
@@ -126,4 +171,15 @@ test('only validated evidence references and playbook steps enter a reviewable L
   assert.equal((await post('/api/block', {})).status, 404);
   assert.equal((await post('/api/demo/reset', {})).status, 200);
   assert.equal(getTicket(await read()).draft, null);
+  const fallback = await post(path + '/draft', { mode: 'mock' });
+  assert.equal(fallback.status, 200);
+  const recovered = getTicket(await fallback.json());
+  assert.equal(recovered.draft.mode, 'mock');
+  assert.equal(recovered.status, 'pending');
+  assert.equal(recovered.review, null);
+  assert.equal(calls, 4, 'local drafting does not call the provider');
+  assert.equal((await post(path + '/review', { decision: 'approve', note: '' })).status, 409);
+  const localReview = await post(path + '/review', { decision: 'reject', note: 'Reviewed local draft', draftId: recovered.draft.id });
+  assert.equal(localReview.status, 200);
+  assert.equal(getTicket(await localReview.json()).status, 'rejected');
 });

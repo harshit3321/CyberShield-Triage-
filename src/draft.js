@@ -62,6 +62,30 @@ function parseSelection(response) {
   return JSON.parse(content[0].text);
 }
 
+async function readModelResponse(response) {
+  const limit = 64 * 1024;
+  if (!response.body) throw new Error('Empty model response');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let size = 0;
+  let json = '';
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) throw new Error('Model response exceeds the size limit');
+      json += decoder.decode(value, { stream: true });
+    }
+    return JSON.parse(json + decoder.decode());
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export function createDraftGenerator({
   apiKey = process.env.OPENAI_API_KEY,
   model = process.env.OPENAI_MODEL?.trim() || 'gpt-6.1-terra',
@@ -108,9 +132,14 @@ export function createDraftGenerator({
         text: { format: { type: 'json_schema', name: 'ticket_draft', strict: true, schema } },
       }),
     });
-    if (!response.ok) throw new Error('Model request failed');
+    if (!response.ok) {
+      // Error bodies are unused. Release the stream instead of leaving the
+      // provider connection occupied while the reviewer retries.
+      await response.body?.cancel().catch(() => {});
+      throw new Error('Model request failed');
+    }
 
-    const selection = parseSelection(await response.json());
+    const selection = parseSelection(await readModelResponse(response));
     const ids = selection?.observationIds;
     if (!Array.isArray(ids) || ids.length < 1 || ids.length > 3 ||
         new Set(ids).size !== ids.length || !ids.every(id => observations.has(id)) ||

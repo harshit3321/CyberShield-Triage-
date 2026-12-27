@@ -47,6 +47,7 @@ const statuses = new Map([['approve', 'approved'], ['reject', 'rejected']]);
 const draftIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const idempotencyKeyPattern = /^[A-Za-z0-9_-]{1,128}$/;
 const maxJsonBytes = 16_384;
+const maxConcurrentLiveDrafts = 2;
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
 function reply(response, status, value) {
@@ -118,6 +119,7 @@ export function createApp({ generateDraft = createDraftGenerator(), databasePath
   const auth = createAuth(store, Boolean(publicUrl));
   const generations = new Map();
   const liveDrafts = Boolean(generateDraft);
+  let activeLiveDrafts = 0;
 
   async function handle(request, response) {
     const host = request.headers.host;
@@ -295,24 +297,35 @@ export function createApp({ generateDraft = createDraftGenerator(), databasePath
     if (ticket.status !== 'pending') return reply(response, 409, { error: 'This ticket already has a decision.' });
 
     if (ticketPath[2] === 'draft') {
-      if (Object.keys(data).length) {
+      if (Object.keys(data).length && (Object.keys(data).length !== 1 || data.mode !== 'mock')) {
         return reply(response, 400, { error: 'Drafts use the evidence already attached to this ticket.' });
       }
       if (ticket.draft) return reply(response, 200, snapshot());
 
-      const mock = ticket.custom || !liveDrafts;
-      let generation = generations.get(revision);
-      if (!generation) {
-        generation = Promise.resolve()
+      const mock = data.mode === 'mock' || ticket.custom || !liveDrafts;
+      let pendingDraft = generations.get(revision);
+      if (pendingDraft && pendingDraft.mock !== mock) {
+        return reply(response, 409, { error: 'Another draft is already being generated. Wait for it to finish, then refresh the ticket.' });
+      }
+      if (!pendingDraft) {
+        if (!mock && activeLiveDrafts >= maxConcurrentLiveDrafts) {
+          return reply(response, 503, { error: 'Live drafting is busy. Retry shortly or generate a local mock draft.' });
+        }
+        if (!mock) activeLiveDrafts++;
+        const completion = Promise.resolve()
           .then(() => mock ? createMockDraft(ticket) : generateDraft(ticket))
           .then(draft => store.saveTicket(account.id, revision, {
             ...ticket, draft: { ...draft, id: randomUUID(), mode: mock ? 'mock' : 'live' },
           }))
-          .finally(() => generations.delete(revision));
-        generations.set(revision, generation);
+          .finally(() => {
+            generations.delete(revision);
+            if (!mock) activeLiveDrafts--;
+          });
+        pendingDraft = { mock, completion };
+        generations.set(revision, pendingDraft);
       }
       try {
-        if (!await generation) {
+        if (!await pendingDraft.completion) {
           return reply(response, 409, { error: 'The ticket changed during drafting. Refresh the console.' });
         }
         return reply(response, 200, snapshot());
