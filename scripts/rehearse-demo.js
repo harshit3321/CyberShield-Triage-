@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { mkdtemp, readdir, rm, rmdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { createApp } from '../src/server.js';
 import { parsePdf } from '../test/helpers/pdf.js';
@@ -10,8 +13,8 @@ const sampleCases = [
   { classification: 'Embedded instruction', playbook: 'PB-02', priority: 'Medium', evidenceCount: 1 },
 ];
 
-async function startWorkspace() {
-  const server = createApp({ generateDraft: null });
+async function startWorkspace(databasePath) {
+  const server = createApp({ databasePath, generateDraft: null });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   return {
@@ -40,11 +43,23 @@ async function request(origin, path, { body, cookie, expected = 200 } = {}) {
 }
 
 test('CyberShield judging rehearsal', async t => {
-  const { origin, stop } = await startWorkspace();
-  t.after(stop);
+  const directory = await mkdtemp(join(tmpdir(), 'cybershield-rehearsal-'));
+  const databasePath = join(directory, 'rehearsal.sqlite');
+  let workspace;
+  t.after(async () => {
+    try {
+      await workspace?.stop();
+    } finally {
+      for (const name of await readdir(directory)) await rm(join(directory, name));
+      await rmdir(directory);
+    }
+  });
+  workspace = await startWorkspace(databasePath);
+  const { origin } = workspace;
   let cookie;
   let initial;
   let approved;
+  let savedReceipt;
   await t.test('start a keyless mock session on loopback', async () => {
     const health = await request(origin, '/healthz');
     assert.equal((await health.json()).status, 'ready');
@@ -105,5 +120,21 @@ test('CyberShield judging rehearsal', async t => {
     assert.ok(attachment.includes('Draft ID: ' + pending.draft.id));
     assert.ok(attachment.includes(decision.note));
     assert.ok(attachment.includes(ticket.evidence[0].body));
+    savedReceipt = receipt;
+  });
+
+  await t.test('recover the same session, decision and receipt after restarting the server', async () => {
+    assert.ok(savedReceipt, 'complete the approval and receipt check before restarting');
+    await workspace.stop();
+    workspace = undefined;
+    workspace = await startWorkspace(databasePath);
+    const queue = await request(workspace.origin, '/api/triage', { cookie });
+    const snapshot = await queue.json();
+    assert.deepEqual(snapshot.tickets.find(item => item.id === approved.id), approved);
+    assert.equal(snapshot.reviewHistory.length, 1);
+    assert.equal('/api/reviews/' + snapshot.reviewHistory[0].receiptId + '/receipt.pdf', savedReceipt);
+    const pdf = await request(workspace.origin, savedReceipt, { cookie });
+    const { attachment } = parsePdf(Buffer.from(await pdf.arrayBuffer()), 'review-evidence.txt');
+    assert.ok(attachment.includes(approved.review.note));
   });
 });
