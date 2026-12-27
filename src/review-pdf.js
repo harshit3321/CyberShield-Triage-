@@ -13,16 +13,33 @@ function dateTime(value) {
 }
 
 function evidenceTranscript(reviews) {
-  return reviews.map(review => [
-    review.ticketId + ' | ' + review.title,
-    'Decision: ' + (review.decision === 'approve' ? 'Approved' : 'Rejected'),
-    'Reviewed at: ' + dateTime(review.at),
-    'Reason: ' + (review.note || 'No reason recorded.'),
-    ...(review.details?.evidence ?? []).flatMap(alert => [
-      '', alert.id + ' | ' + alert.source, 'Sender: ' + alert.sender,
-      'Subject: ' + alert.subject, 'Recorded at: ' + dateTime(alert.receivedAt), 'Message:', alert.body,
-    ]),
-  ].join('\n')).join('\n\n----------------------------------------\n\n');
+  return reviews.map(review => {
+    const { details, draft } = review;
+    return [
+      review.ticketId + ' | ' + review.title,
+      'Decision: ' + (review.decision === 'approve' ? 'Approved' : 'Rejected'),
+      'Reviewed at: ' + dateTime(review.at),
+      'Reviewer: ' + (review.reviewer || 'Unavailable'),
+      'Reason: ' + (review.note || 'No reason recorded.'),
+      ...(draft ? [
+        'Draft ID: ' + draft.id,
+        'Draft mode: ' + (draft.mode === 'mock' ? 'Local mock' : 'LLM-assisted'),
+        ...draft.rationale.map(fact => fact.alertId + ': ' + fact.text),
+        'Review focus: playbook step ' + draft.focusStep,
+      ] : ['Draft: None recorded.']),
+      ...(details ? [
+        'Priority: ' + details.priority,
+        'Classification: ' + details.classification,
+        'Trusted playbook: ' + details.playbook.id + ' | ' + details.playbook.title,
+        'Source: ' + details.playbook.source.label,
+        ...details.playbook.steps.map((step, index) => (index + 1) + '. ' + step),
+      ] : ['Original alert evidence unavailable for this older review.']),
+      ...(details?.evidence ?? []).flatMap(alert => [
+        '', alert.id + ' | ' + alert.source, 'Sender: ' + alert.sender,
+        'Subject: ' + alert.subject, 'Recorded at: ' + dateTime(alert.receivedAt), 'Message:', alert.body,
+      ]),
+    ].join('\n');
+  }).join('\n\n----------------------------------------\n\n');
 }
 
 export async function createReviewPdf(reviews, filters = { decision: '', from: '', to: '' }) {
@@ -67,7 +84,7 @@ export async function createReviewPdf(reviews, filters = { decision: '', from: '
     text('Selection: ' + reviewFilterLabel(filters), { color: palette.muted });
     if (reviews.length) {
       doc.file(Buffer.from(evidenceTranscript(reviews), 'utf8'), {
-        name: 'review-evidence.txt', type: 'text/plain', description: 'Original UTF-8 review reasons and message evidence',
+        name: 'review-evidence.txt', type: 'text/plain', description: 'UTF-8 review decisions, draft rationale, playbook and original message evidence',
       });
     } else {
       doc.moveDown();

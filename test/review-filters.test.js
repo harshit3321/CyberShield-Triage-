@@ -83,6 +83,11 @@ test('filtered history and PDF include only the signed-in account’s matching d
   assert.equal(exported.status, 200);
   const evidence = pdfEvidence(Buffer.from(await exported.arrayBuffer()));
   assert.match(evidence, /Owner approved email evidence/);
+  assert.ok(evidence.includes('Reviewer: filters-owner@example.invalid'));
+  assert.ok(evidence.includes('Draft ID: ' + rows[0].draftId));
+  assert.ok(evidence.includes('Draft mode: Local mock'));
+  assert.ok(evidence.includes('Trusted playbook: PB-04'));
+  assert.ok(evidence.includes('Reason: Known sender confirmed.'));
   assert.doesNotMatch(evidence, /Owner rejected SMS evidence/);
   assert.doesNotMatch(evidence, /Other account private evidence/);
 
