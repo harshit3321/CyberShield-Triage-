@@ -310,6 +310,8 @@ function renderHistory(rows) {
         <strong>${escape(event.title)}</strong>
         <p>${escape(new Date(event.at).toISOString().replace('T', ' ').replace('Z', ' UTC'))}${event.draft ? ' · ' + (event.draft.mode === 'mock' ? 'Mock draft' : 'LLM-assisted draft') : ''}</p>
         <p class="note"><strong>Reason</strong> ${escape(event.note || 'No reason recorded.')}</p>
+        <a class="secondary report-link" href="/api/reviews/${escape(event.receiptId)}/receipt.pdf" download
+          aria-label="Download decision receipt PDF for ${escape(event.ticketId)}, receipt ${escape(event.receiptId)}">Decision receipt (PDF)</a>
       </li>`).join('')}</ul>`
     : '<p class="history-empty">No decisions match these filters.</p>';
 }

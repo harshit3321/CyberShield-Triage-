@@ -99,3 +99,57 @@ test('filtered history and PDF include only the signed-in account’s matching d
   const outside = await get(owner, '/api/reviews?from=2100-01-01');
   assert.deepEqual((await outside.json()).reviews, []);
 });
+
+test('a decision receipt keeps exactly one historical review after the same sample is reviewed again', async t => {
+  const app = createApp({ generateDraft: null });
+  app.listen(0, '127.0.0.1');
+  await once(app, 'listening');
+  t.after(() => new Promise(resolve => app.close(resolve)));
+  const origin = 'http://127.0.0.1:' + app.address().port;
+  const post = async (cookie, path, body) => {
+    const response = await fetch(origin + path, {
+      method: 'POST', headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, 200, path);
+    return response;
+  };
+  const demo = async () => (await post('', '/api/auth/demo', {})).headers.get('set-cookie').split(';')[0];
+  const owner = await demo();
+  const other = await demo();
+  const queue = await fetch(origin + '/api/triage', { headers: { Cookie: owner } });
+  const [sample] = (await queue.json()).tickets;
+  const review = async (decision, note) => {
+    const path = '/api/tickets/' + sample.id;
+    const drafted = await (await post(owner, path + '/draft', {})).json();
+    const draftId = drafted.tickets.find(ticket => ticket.id === sample.id).draft.id;
+    const reviewed = await (await post(owner, path + '/review', { draftId, decision, note })).json();
+    return reviewed.reviewHistory[0];
+  };
+  const first = await review('approve', 'First review by the morning shift.');
+  await post(owner, '/api/demo/reset', {});
+  const second = await review('reject', 'Second review by the evening shift.');
+  assert.equal(first.ticketId, second.ticketId);
+  assert.notEqual(first.receiptId, second.receiptId);
+  const receipt = (cookie, id) => fetch(origin + '/api/reviews/' + id + '/receipt.pdf', { headers: { Cookie: cookie } });
+  for (const [event, excluded] of [[first, second], [second, first]]) {
+    const response = await receipt(owner, event.receiptId);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-type'), 'application/pdf');
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    assert.equal(response.headers.get('content-disposition'), 'attachment; filename="cybershield-review-' + event.receiptId + '.pdf"');
+    const transcript = pdfEvidence(Buffer.from(await response.arrayBuffer()));
+    assert.ok(transcript.includes(event.note));
+    assert.ok(transcript.includes(event.draftId));
+    assert.ok(transcript.includes(event.at.replace('T', ' ').replace('Z', ' UTC')));
+    assert.ok(transcript.includes(sample.evidence[0].body));
+    assert.ok(!transcript.includes(excluded.note));
+    assert.ok(!transcript.includes(excluded.draftId));
+  }
+  assert.equal((await receipt('', first.receiptId)).status, 401);
+  const forbidden = await receipt(other, first.receiptId);
+  const missing = await receipt(other, '9007199254740992');
+  assert.equal(forbidden.status, 404);
+  assert.equal(missing.status, 404);
+  assert.deepEqual(await forbidden.json(), await missing.json());
+});

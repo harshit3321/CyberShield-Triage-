@@ -111,6 +111,10 @@ test('SQLite preserves accounts, sessions, tickets, drafts and approval history 
   server = await startServer(databasePath);
   assert.deepEqual(await read(), before);
   assert.equal(await exportReviews(), 1);
+  const receipt = await fetch(server.origin + '/api/reviews/' + before.reviewHistory[0].receiptId + '/receipt.pdf',
+    { headers: { Cookie: cookie } });
+  assert.equal(receipt.status, 200);
+  assert.match(Buffer.from(await receipt.arrayBuffer()).toString('latin1'), /^%PDF-/);
 
   await post('/api/auth/logout');
   const signedIn = await post('/api/auth/login', credentials);

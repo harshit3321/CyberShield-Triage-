@@ -76,6 +76,8 @@ Use search in **Incident queue** to match ticket or alert IDs, subjects, senders
 
 In **Review history**, filter by decision and an inclusive UTC date range before downloading. The PDF uses the same filters as the visible list and includes only matching decisions and their saved evidence. Clear the filters to return to the full history. The API validates calendar dates and rejects reversed ranges; an unfiltered export retains the original behavior.
 
+Each saved decision in **Review history** has its own **Decision receipt (PDF)**. Use it to share one decision with a judge. The receipt includes the recorded reviewer, UTC time, reason, and available draft and evidence. If you reset a sample and review it again, both decisions keep their own receipts.
+
 Use **Download report** on a ticket to save its priority, classification, evidence references, draft rationale, trusted playbook, and review decision as plain text. The report leaves out the raw message body. **Download PDF** saves a single ticket with its original Email/SMS evidence, trusted playbook, draft rationale, and current review decision. The PDF also embeds a UTF-8 evidence transcript for copying exact message text. A pending ticket is labeled as awaiting human review.
 
 The local server binds to loopback by default. Each account or demo session has its own ticket workspace. The dashboard displays alert bodies as text. The agent uses bundled playbooks for recommendations, and approval updates only the review record.

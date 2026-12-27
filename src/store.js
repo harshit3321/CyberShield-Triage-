@@ -69,7 +69,8 @@ export function openStore(path) {
     WHERE account_id = ? AND ticket_id = ? AND revision = ?
   `);
   const insertHistory = db.prepare('INSERT INTO review_history (account_id, record) VALUES (?, ?)');
-  const listHistory = db.prepare('SELECT record FROM review_history WHERE account_id = ? ORDER BY sequence DESC');
+  const listHistory = db.prepare('SELECT sequence, record FROM review_history WHERE account_id = ? ORDER BY sequence DESC');
+  const selectHistory = db.prepare('SELECT sequence, record FROM review_history WHERE account_id = ? AND sequence = ?');
   const ready = db.prepare('SELECT 1 FROM accounts LIMIT 1');
 
   function transaction(work) {
@@ -163,8 +164,9 @@ export function openStore(path) {
         return true;
       });
     },
-    reviews(accountId, { includeEvidence = false, matches = () => true } = {}) {
-      const entries = listHistory.all(accountId).map(row => JSON.parse(row.record));
+    reviews(accountId, { includeEvidence = false, matches = () => true, receiptId } = {}) {
+      const rows = receiptId === undefined ? listHistory.all(accountId) : selectHistory.all(accountId, receiptId);
+      const entries = rows.map(row => ({ ...JSON.parse(row.record), receiptId: row.sequence }));
       const selected = entries.filter(matches);
       if (!includeEvidence) return selected.map(({ details, ...event }) => event);
       // New reviews already have a complete evidence snapshot. Only recover

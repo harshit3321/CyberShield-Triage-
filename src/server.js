@@ -7,7 +7,7 @@ import { createAuth } from './auth.js';
 import { deploymentConfig, parsePublicOrigin } from './deployment.js';
 import { createDraftGenerator, createMockDraft } from './draft.js';
 import { loadProjectEnv } from './env.js';
-import { createReviewPdf } from './review-pdf.js';
+import { createReviewPdf, createReviewReceiptPdf } from './review-pdf.js';
 import { matchesReview, parseReviewFilters } from './review-filters.js';
 import { createTicketPdf } from './ticket-pdf.js';
 import { openStore } from './store.js';
@@ -165,11 +165,20 @@ export function createApp({ generateDraft = createDraftGenerator(), databasePath
     const queueRequest = request.method === 'GET' && path === '/api/triage';
     const reviewList = request.method === 'GET' && path === '/api/reviews';
     const reviewExport = request.method === 'GET' && path === '/api/reviews/export.pdf';
+    const receiptPath = request.method === 'GET' && /^\/api\/reviews\/([1-9]\d*)\/receipt\.pdf$/.exec(path);
     const ticketRequest = request.method === 'POST' && (ticketPath || path === '/api/demo/reset' || path === '/api/alerts');
-    if (!queueRequest && !reviewList && !reviewExport && !reportPath && !ticketPdfPath && !ticketRequest) {
+    if (!queueRequest && !reviewList && !reviewExport && !receiptPath && !reportPath && !ticketPdfPath && !ticketRequest) {
       return reply(response, 404, { error: 'This operation is unavailable in the demo.' });
     }
     if (!account) return reply(response, 401, { error: 'Sign in to open the triage workspace.' });
+    if (receiptPath) {
+      const receiptId = Number(receiptPath[1]);
+      const [event] = Number.isSafeInteger(receiptId)
+        ? store.reviews(account.id, { receiptId, includeEvidence: true }) : [];
+      if (!event) return reply(response, 404, { error: 'Review receipt not found.' });
+      const pdf = await createReviewReceiptPdf(event);
+      return download(response, 'application/pdf', 'cybershield-review-' + receiptId + '.pdf', pdf);
+    }
     if (reviewList || reviewExport) {
       const filters = parseReviewFilters(url.searchParams);
       if (!filters) return reply(response, 400, { error: 'Choose a valid decision and UTC date range.' });

@@ -47,11 +47,19 @@ function evidenceTranscript(reviews) {
   }).join('\n\n----------------------------------------\n\n');
 }
 
-export async function createReviewPdf(reviews, filters = { decision: '', from: '', to: '' }) {
+export function createReviewPdf(reviews, filters = {}) {
+  return renderReviewPdf(reviews, 'Review history', 'Selection: ' + reviewFilterLabel(filters));
+}
+
+export function createReviewReceiptPdf(review) {
+  return renderReviewPdf([review], 'Decision receipt', 'Receipt #' + review.receiptId);
+}
+
+async function renderReviewPdf(reviews, title, selection) {
   const doc = new PDFDocument({
     size: 'A4', margins: { top: 77, right: margin, bottom: 47, left: margin },
     autoFirstPage: false, bufferPages: true,
-    info: { Title: 'CyberShield Triage - Review history', Author: 'CyberShield Triage' },
+    info: { Title: 'CyberShield Triage - ' + title, Author: 'CyberShield Triage' },
   });
   doc.registerFont('Regular', font('NotoSans-Regular'));
   doc.registerFont('Bold', font('NotoSans-Bold'));
@@ -100,10 +108,10 @@ export async function createReviewPdf(reviews, filters = { decision: '', from: '
 
   try {
     doc.addPage();
-    text('Review history', { size: 26, weight: 'Bold' });
+    text(title, { size: 26, weight: 'Bold' });
     text(reviews.length + (reviews.length === 1 ? ' saved decision' : ' saved decisions') +
       '  |  Exported ' + dateTime(new Date().toISOString()), { color: palette.muted });
-    text('Selection: ' + reviewFilterLabel(filters), { color: palette.muted });
+    text(selection, { color: palette.muted });
     if (reviews.length) {
       doc.file(Buffer.from(evidenceTranscript(reviews), 'utf8'), {
         name: 'review-evidence.txt', type: 'text/plain', description: 'UTF-8 review decisions, draft rationale, playbook and original message evidence',
@@ -175,7 +183,7 @@ export async function createReviewPdf(reviews, filters = { decision: '', from: '
       const y = doc.page.height - 35;
       doc.moveTo(margin, y - 5).lineTo(doc.page.width - margin, y - 5).lineWidth(.7).stroke(palette.rule);
       doc.font('Regular').fontSize(8).fillColor(palette.muted);
-      doc.text('CyberShield Triage / Review history', margin, y, { lineBreak: false });
+      doc.text('CyberShield Triage / ' + title, margin, y, { lineBreak: false });
       const pageLabel = 'Page ' + (index + 1) + ' of ' + count;
       doc.text(pageLabel, doc.page.width - margin - doc.widthOfString(pageLabel), y, { lineBreak: false });
       doc.page.margins.bottom = bottomMargin;
