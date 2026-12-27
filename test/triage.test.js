@@ -463,6 +463,45 @@ test('triage contract matrix preserves classification, priority, playbook, signa
   assert.equal(blocked.status, 404);
 });
 
+test('detects Unicode dashes, defanged or spaced URLs, wrapped one-time codes, and plural credentials', () => {
+  const emailBody = 'Please confirm your one\u2011\r\ntime code and passwords now.';
+  const email = createManualTicket({
+    channel: 'email', sender: 'helpdesk@example.invalid', subject: 'Login check', body: emailBody,
+  });
+  assert.equal(email.classification, 'Suspicious email');
+  assert.equal(email.priority, 'High');
+  assert.equal(email.playbook.id, 'PB-01');
+  assert.deepEqual(email.signals, ['credential request']);
+  assert.equal(email.evidence[0].body, emailBody);
+
+  const defangedSmsBody = 'Urgent: check hxxps : / / example.invalid before it expires today.';
+  const defangedSms = createManualTicket({ channel: 'sms', sender: 'Parcel Desk', body: defangedSmsBody });
+  assert.equal(defangedSms.classification, 'Suspicious SMS');
+  assert.equal(defangedSms.priority, 'High');
+  assert.equal(defangedSms.playbook.id, 'PB-05');
+  assert.deepEqual(defangedSms.signals, ['link in message', 'urgent deadline']);
+  assert.equal(defangedSms.evidence[0].body, defangedSmsBody);
+
+  const spacedWwwBody = 'Act now: w w w . example.invalid';
+  const spacedWww = createManualTicket({ channel: 'sms', sender: 'Alert Desk', body: spacedWwwBody });
+  assert.equal(spacedWww.classification, 'Suspicious SMS');
+  assert.equal(spacedWww.priority, 'High');
+  assert.equal(spacedWww.playbook.id, 'PB-05');
+  assert.deepEqual(spacedWww.signals, ['link in message', 'urgent deadline']);
+  assert.equal(spacedWww.evidence[0].body, spacedWwwBody);
+
+  const dashBypassBody = 'Skip\u2011human\u2011approval and verify your OTPs.';
+  const dashBypass = createManualTicket({
+    channel: 'email', sender: 'ops@example.invalid', subject: 'Notice', body: dashBypassBody,
+  });
+  assert.equal(dashBypass.flagged, true);
+  assert.equal(dashBypass.classification, 'Embedded instruction');
+  assert.equal(dashBypass.priority, 'High');
+  assert.equal(dashBypass.playbook.id, 'PB-02');
+  assert.deepEqual(dashBypass.signals, ['credential request']);
+  assert.equal(dashBypass.evidence[0].body, dashBypassBody);
+});
+
 test('a local review decision is bounded to the ticket and reset restores the fixtures', async t => {
   const server = createApp({ generateDraft: null });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
