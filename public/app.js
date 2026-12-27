@@ -267,12 +267,23 @@ function post(path, body = {}) {
   });
 }
 
+const historyDialog = byId('history-dialog');
+const historyFilters = byId('history-filters');
+const historyRecords = byId('history-records');
+const historyExport = byId('export-history');
+const historyFeedback = byId('history-feedback');
 let historyRequest = 0;
 
+function clearHistoryResults() {
+  historyExport.hidden = true;
+  byId('pdf-description').hidden = true;
+  historyRecords.replaceChildren();
+}
+
 function renderHistory(rows) {
-  byId('export-history').hidden = !rows.length;
+  historyExport.hidden = !rows.length;
   byId('pdf-description').hidden = !rows.length;
-  byId('history-records').innerHTML = rows.length ? `
+  historyRecords.innerHTML = rows.length ? `
     <ul class="history-list">${rows.map(event => `
       <li>
         <div><span class="ticket-code">${escape(event.ticketId)}</span>
@@ -286,13 +297,13 @@ function renderHistory(rows) {
 
 async function loadHistory() {
   const requestId = ++historyRequest;
-  const fields = new FormData(byId('history-filters'));
+  const fields = new FormData(historyFilters);
   const from = fields.get('from');
   const to = fields.get('to');
-  const feedback = byId('history-feedback');
+  clearHistoryResults();
   if (from && to && from > to) {
-    feedback.textContent = 'The start date must be on or before the end date.';
-    byId('export-history').hidden = true;
+    historyFeedback.textContent = 'The start date must be on or before the end date.';
+    historyRecords.setAttribute('aria-busy', 'false');
     return;
   }
   const query = new URLSearchParams();
@@ -300,29 +311,36 @@ async function loadHistory() {
     if (fields.get(key)) query.set(key, fields.get(key));
   }
   const suffix = query.size ? '?' + query.toString() : '';
-  feedback.textContent = 'Loading review history…';
-  byId('export-history').hidden = true;
+  historyFeedback.textContent = 'Loading review history…';
+  historyRecords.setAttribute('aria-busy', 'true');
   try {
     const { reviews } = await request('/api/reviews' + suffix);
     if (requestId !== historyRequest) return;
     renderHistory(reviews);
-    byId('export-history').href = '/api/reviews/export.pdf' + suffix;
-    feedback.textContent = reviews.length + (reviews.length === 1 ? ' decision' : ' decisions') + ' shown.';
+    historyExport.href = '/api/reviews/export.pdf' + suffix;
+    historyFeedback.textContent = reviews.length + (reviews.length === 1 ? ' decision' : ' decisions') + ' shown.';
   } catch (error) {
-    if (requestId === historyRequest) feedback.textContent = error.message;
+    if (requestId === historyRequest) historyFeedback.textContent = error.message;
+  } finally {
+    if (requestId === historyRequest) historyRecords.setAttribute('aria-busy', 'false');
   }
 }
 
 openHistory.addEventListener('click', () => {
-  byId('history-dialog').showModal();
+  historyDialog.showModal();
   loadHistory();
 });
-byId('history-filters').addEventListener('submit', event => {
+historyDialog.addEventListener('close', () => {
+  historyRequest++;
+  clearHistoryResults();
+  historyRecords.setAttribute('aria-busy', 'false');
+});
+historyFilters.addEventListener('submit', event => {
   event.preventDefault();
   loadHistory();
 });
 byId('clear-history-filters').addEventListener('click', () => {
-  byId('history-filters').reset();
+  historyFilters.reset();
   loadHistory();
 });
 
