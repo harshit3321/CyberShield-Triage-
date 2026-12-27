@@ -43,6 +43,8 @@ function download(response, type, filename, body) {
   response.writeHead(200, {
     'Content-Type': type,
     'Content-Disposition': 'attachment; filename="' + filename + '"',
+    'Cache-Control': 'private, no-store',
+    'Vary': 'Cookie',
     'Cross-Origin-Resource-Policy': 'same-origin',
   });
   response.end(body);

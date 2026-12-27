@@ -77,6 +77,10 @@ test('two accounts cannot approve, read or export each other’s Email and SMS r
   for (const record of records) {
     const exported = await get(record.cookie, '/api/reviews/export.pdf');
     assert.equal(exported.status, 200);
+    assert.equal(exported.headers.get('cache-control'), 'private, no-store');
+    assert.equal(exported.headers.get('vary'), 'Cookie');
+    assert.equal(exported.headers.get('cross-origin-resource-policy'), 'same-origin');
+    assert.match(exported.headers.get('content-disposition'), /^attachment; filename=/);
     const evidence = evidenceAttachment(Buffer.from(await exported.arrayBuffer()));
     for (const input of record.messages) {
       assert.ok(evidence.includes(input.body));
@@ -85,5 +89,29 @@ test('two accounts cannot approve, read or export each other’s Email and SMS r
     const other = records.find(item => item !== record);
     for (const input of other.messages) assert.ok(!evidence.includes(input.body));
     assert.ok(!evidence.includes(other.label + ' reviewer checked'));
+  }
+});
+
+test('account-scoped text and PDF downloads use private cache headers', async t => {
+  const app = createApp({ generateDraft: null });
+  app.listen(0, '127.0.0.1');
+  await once(app, 'listening');
+  t.after(() => new Promise(resolve => app.close(resolve)));
+  const origin = 'http://127.0.0.1:' + app.address().port;
+  const session = await fetch(origin + '/api/auth/demo', {
+    method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: '{}',
+  });
+  const cookie = session.headers.get('set-cookie').split(';')[0];
+  const queue = await fetch(origin + '/api/triage', { headers: { Cookie: cookie } });
+  const id = (await queue.json()).tickets[0].id;
+
+  for (const path of ['/api/tickets/' + id + '/report.txt', '/api/tickets/' + id + '/report.pdf']) {
+    const response = await fetch(origin + path, { headers: { Cookie: cookie } });
+    assert.equal(response.status, 200, path);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store', path);
+    assert.equal(response.headers.get('vary'), 'Cookie', path);
+    assert.equal(response.headers.get('cross-origin-resource-policy'), 'same-origin', path);
+    assert.match(response.headers.get('content-disposition'), /^attachment; filename=/, path);
+    await response.arrayBuffer();
   }
 });
