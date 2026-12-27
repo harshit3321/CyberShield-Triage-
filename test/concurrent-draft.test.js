@@ -34,6 +34,7 @@ test('simultaneous draft requests share one generation and cannot be approved mi
 
   const first = post(path + '/draft', {});
   await started;
+  assert.equal((await post(path + '/draft', { mode: 'mock' })).status, 409);
   const second = post(path + '/draft', {});
   assert.equal((await post(path + '/review', { decision: 'approve', note: 'Too early' })).status, 409);
   release();

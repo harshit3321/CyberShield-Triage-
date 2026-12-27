@@ -76,6 +76,8 @@ test('only validated evidence references and playbook steps enter a reviewable L
   const path = '/api/tickets/' + getTicket(initial).id;
 
   assert.equal((await post(path + '/draft', { body: 'unbundled evidence' })).status, 400);
+  assert.equal((await post(path + '/draft', { mode: 'live' })).status, 400);
+  assert.equal((await post(path + '/draft', { mode: 'mock', evidence: [] })).status, 400);
   assert.equal(calls, 0);
   for (let attempt = 0; attempt < 3; attempt++) {
     assert.equal((await post(path + '/draft', {})).status, 502);
@@ -126,4 +128,15 @@ test('only validated evidence references and playbook steps enter a reviewable L
   assert.equal((await post('/api/block', {})).status, 404);
   assert.equal((await post('/api/demo/reset', {})).status, 200);
   assert.equal(getTicket(await read()).draft, null);
+  const fallback = await post(path + '/draft', { mode: 'mock' });
+  assert.equal(fallback.status, 200);
+  const recovered = getTicket(await fallback.json());
+  assert.equal(recovered.draft.mode, 'mock');
+  assert.equal(recovered.status, 'pending');
+  assert.equal(recovered.review, null);
+  assert.equal(calls, 4, 'local drafting does not call the provider');
+  assert.equal((await post(path + '/review', { decision: 'approve', note: '' })).status, 409);
+  const localReview = await post(path + '/review', { decision: 'reject', note: 'Reviewed local draft', draftId: recovered.draft.id });
+  assert.equal(localReview.status, 200);
+  assert.equal(getTicket(await localReview.json()).status, 'rejected');
 });
