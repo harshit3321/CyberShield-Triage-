@@ -233,6 +233,8 @@ dialog::backdrop { background: #060817bc; }
 .signin-action { width: 100%; text-align: center; padding: 9px 10px; }
 .demo-entry { margin: 0 0 8px; }
 .signin-form small { display: block; color: var(--muted); margin-top: 7px; line-height: 1.45; }
+.signin-form input[aria-invalid="true"] { border-color: #ed9aa4; }
+.signin-content .field-error { color: var(--bad); font-size: .8rem; margin: 5px 0 0; line-height: 1.4; }
 .signin-form .primary { width: 100%; margin-top: 13px; }
 .back-link { font-size: .82rem; }
 .signin-content .signin-switch, #signin-message { margin-top: 13px; font-size: .85rem; }

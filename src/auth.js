@@ -55,9 +55,11 @@ export function createAuth(store, secureCookies = false) {
   async function emailAccount(data, registering) {
     const email = typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
     const { password } = data;
-    if (email.length > 254 || !emailPattern.test(email) || typeof password !== 'string' ||
-        password.length < 10 || password.length > 128) {
-      return { status: 400, error: 'Enter an email address and a password of 10–128 characters.' };
+    if (!email || email.length > 254 || !emailPattern.test(email)) {
+      return { status: 400, error: 'Enter a valid email address.' };
+    }
+    if (typeof password !== 'string' || password.length < 10 || password.length > 128) {
+      return { status: 400, error: 'Password must be between 10 and 128 characters.' };
     }
 
     const now = Date.now();
