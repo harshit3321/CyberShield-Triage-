@@ -4,11 +4,11 @@ import { inflateSync } from 'node:zlib';
 import { test } from 'node:test';
 import { createApp } from '../src/server.js';
 
-function attachedEvidence(pdf) {
+function attachedEvidence(pdf, filename = 'review-evidence.txt') {
   const contents = pdf.toString('latin1');
   assert.match(contents, /^%PDF-/);
   assert.match(contents, /\/Type \/EmbeddedFile/);
-  assert.match(contents, /\/F \(review-evidence\.txt\)/);
+  assert.ok(contents.includes('/F (' + filename + ')'));
   const stream = /\/Type \/EmbeddedFile[\s\S]*?stream\r?\n([\s\S]*?)\r?\nendstream/.exec(contents)?.[1];
   assert.ok(stream, 'The PDF includes an evidence attachment');
   return inflateSync(Buffer.from(stream, 'latin1')).toString('utf8');
@@ -64,6 +64,12 @@ test('Email and SMS move from submission through mock draft and human approval t
     assert.equal(pending.status, 'pending');
     assert.equal(pending.review, null);
     assert.equal(pending.evidence[0].body, input.body);
+    const pendingPdf = await fetch(origin + '/api/tickets/' + selectedId + '/report.pdf',
+      { headers: { Cookie: cookie } });
+    assert.equal(pendingPdf.status, 200);
+    const pendingEvidence = attachedEvidence(Buffer.from(await pendingPdf.arrayBuffer()), 'ticket-evidence.txt');
+    assert.ok(pendingEvidence.includes(input.body));
+    assert.match(pendingEvidence, /Status: Awaiting human review/);
 
     const generated = await post('/api/tickets/' + selectedId + '/draft', {});
     assert.equal(generated.status, 200);
@@ -82,6 +88,13 @@ test('Email and SMS move from submission through mock draft and human approval t
     assert.equal(reviewed.review.note, reason);
     assert.equal(reviewed.review.draftId, draft.id);
     assert.ok(reviewed.review.at);
+    const reviewedPdf = await fetch(origin + '/api/tickets/' + selectedId + '/report.pdf',
+      { headers: { Cookie: cookie } });
+    assert.equal(reviewedPdf.status, 200);
+    const ticketEvidence = attachedEvidence(Buffer.from(await reviewedPdf.arrayBuffer()), 'ticket-evidence.txt');
+    assert.ok(ticketEvidence.includes(input.body));
+    assert.ok(ticketEvidence.includes('Decision reason: ' + reason));
+    assert.ok(ticketEvidence.includes('Trusted playbook: ' + pending.playbook.id));
   }
 
   const history = (await queue()).reviewHistory;

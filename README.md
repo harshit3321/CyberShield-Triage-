@@ -74,7 +74,7 @@ Use **Check a message** to paste your own email or SMS, or **Load sample message
 
 Use search in **Incident queue** to match ticket or alert IDs, subjects, senders, classifications, and message text. Combine search with channel, priority, and status filters. **Review history → Download PDF** exports the signed-in workspace's decisions, including UTC review time, reviewer, reason when supplied, draft rationale, playbook, and full saved Email/SMS evidence. The export includes prior decisions for reset demo tickets. If an older decision has no recoverable message, the PDF says so.
 
-Use **Download report** on a ticket to save its priority, classification, evidence references, draft rationale, trusted playbook, and review decision as plain text. The report leaves out the raw message body. **Download PDF** saves a single ticket with its original Email/SMS evidence, trusted playbook, draft rationale, and current review decision. A pending ticket is labeled as awaiting human review.
+Use **Download report** on a ticket to save its priority, classification, evidence references, draft rationale, trusted playbook, and review decision as plain text. The report leaves out the raw message body. **Download PDF** saves a single ticket with its original Email/SMS evidence, trusted playbook, draft rationale, and current review decision. The PDF also embeds a UTF-8 evidence transcript for copying exact message text. A pending ticket is labeled as awaiting human review.
 
 The local server binds to loopback by default. Each account or demo session has its own ticket workspace. The dashboard displays alert bodies as text. The agent uses bundled playbooks for recommendations, and approval updates only the review record.
 

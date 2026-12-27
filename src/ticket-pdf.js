@@ -6,6 +6,41 @@ const font = name => fileURLToPath(new URL('../assets/fonts/' + name + '.otf', i
 const scripts = /([\p{Script=Devanagari}\u0900-\u097F\u200C\u200D]+)/u;
 const margin = 48;
 
+function transcript(ticket) {
+  return [
+    ticket.ticketId + ' | ' + ticket.title,
+    'Priority: ' + ticket.priority,
+    'Classification: ' + ticket.classification,
+    'Status: ' + (ticket.review
+      ? ticket.review.decision === 'approve' ? 'Approved' : 'Rejected'
+      : 'Awaiting human review'),
+    'Summary: ' + ticket.summary,
+    'Signals: ' + (ticket.signals.join(', ') || 'None recorded'),
+    '',
+    ...ticket.evidence.flatMap(alert => [
+      alert.id + ' | ' + alert.source,
+      'Sender: ' + alert.sender,
+      'Subject: ' + alert.subject,
+      'Recorded at: ' + alert.receivedAt,
+      'Message:', alert.body, '',
+    ]),
+    'Trusted playbook: ' + ticket.playbook.id + ' | ' + ticket.playbook.title,
+    ...ticket.playbook.steps.map((step, index) => (index + 1) + '. ' + step),
+    'Source: ' + ticket.playbook.source.label,
+    '',
+    ...(ticket.draft ? [
+      'Draft mode: ' + (ticket.draft.mode === 'mock' ? 'Local mock' : 'LLM-assisted'),
+      ...ticket.draft.rationale.map(fact => fact.alertId + ': ' + fact.text),
+      'Review focus: playbook step ' + ticket.draft.focusStep,
+      '',
+    ] : []),
+    ...(ticket.review ? [
+      'Reviewed at: ' + ticket.review.at,
+      'Decision reason: ' + (ticket.review.note || 'No reason recorded.'),
+    ] : []),
+  ].join('\n');
+}
+
 export async function createTicketPdf(ticket) {
   const doc = new PDFDocument({
     size: 'A4', margins: { top: 70, right: margin, bottom: 52, left: margin },
@@ -15,6 +50,10 @@ export async function createTicketPdf(ticket) {
   doc.registerFont('Regular', font('NotoSans-Regular'));
   doc.registerFont('Bold', font('NotoSans-Bold'));
   doc.registerFont('Hindi', font('NotoSansDevanagari-Regular'));
+  doc.file(Buffer.from(transcript(ticket), 'utf8'), {
+    name: 'ticket-evidence.txt', type: 'text/plain',
+    description: 'Original UTF-8 message evidence, playbook and review decision',
+  });
 
   function write(value, { size = 10, bold = false, color = '#171C32' } = {}) {
     doc.fontSize(size).fillColor(color);
