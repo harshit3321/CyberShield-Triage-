@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -30,6 +30,7 @@ const signInPaths = new Set(['/login', '/login/email', '/login/google', '/regist
 const authPaths = new Set(['/api/auth/demo', '/api/auth/login', '/api/auth/register', '/api/auth/logout']);
 const statuses = new Map([['approve', 'approved'], ['reject', 'rejected']]);
 const draftIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const idempotencyKeyPattern = /^[A-Za-z0-9_-]{1,128}$/;
 const maxJsonBytes = 16_384;
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
@@ -75,6 +76,25 @@ function rejectBody(response, status, invalidMessage) {
   return reply(response, status, {
     error: status === 413 ? 'The request exceeds the 16 KB size limit.' : invalidMessage,
   });
+}
+
+function parseIdempotencyKey(request) {
+  const raw = request.headers['idempotency-key'];
+  if (raw === undefined) return { key: null };
+  if (typeof raw !== 'string') return { error: 'Provide a valid Idempotency-Key header.' };
+  const key = raw.trim();
+  if (!idempotencyKeyPattern.test(key)) return { error: 'Provide a valid Idempotency-Key header.' };
+  return { key };
+}
+
+function intakeRequestHash(data) {
+  const canonical = JSON.stringify([
+    data.channel,
+    data.sender.trim(),
+    data.channel === 'email' ? data.subject.trim() : null,
+    data.body.trim(),
+  ]);
+  return createHash('sha256').update(canonical).digest('hex');
 }
 
 export function createApp({ generateDraft = createDraftGenerator(), databasePath = ':memory:', publicOrigin } = {}) {
@@ -218,10 +238,23 @@ export function createApp({ generateDraft = createDraftGenerator(), databasePath
       return reply(response, 200, snapshot());
     }
     if (path === '/api/alerts') {
+      const { key: idempotencyKey, error: keyError } = parseIdempotencyKey(request);
+      if (keyError) return reply(response, 400, { error: keyError });
       const ticket = createManualTicket(data);
       if (!ticket) return reply(response, 400, { error: 'Enter a sender, a message, and a subject for email.' });
-      if (!store.addCustomTicket(account.id, ticket)) return reply(response, 409, { error: 'This workspace has reached its limit of 50 submitted alerts.' });
-      return reply(response, 201, { ...snapshot(), selectedId: ticket.id });
+      const idempotency = idempotencyKey ? { key: idempotencyKey, requestHash: intakeRequestHash(data) } : null;
+      const outcome = store.addCustomTicketOnce(account.id, ticket, idempotency);
+      if (outcome.status === 'limit') {
+        return reply(response, 409, { error: 'This workspace has reached its limit of 50 submitted alerts.' });
+      }
+      if (outcome.status === 'conflict') {
+        return reply(response, 409, { error: 'This submission key was already used for a different message. Submit again as a new message.' });
+      }
+      return reply(response, outcome.status === 'duplicate' ? 200 : 201, {
+        ...snapshot(),
+        selectedId: outcome.ticketId,
+        deduplicated: outcome.status === 'duplicate',
+      });
     }
     const stored = store.ticket(account.id, ticketPath[1]);
     if (!stored) return reply(response, 404, { error: 'Ticket not found.' });
