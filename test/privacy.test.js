@@ -7,9 +7,11 @@ import { createApp } from '../src/server.js';
 function evidenceAttachment(bytes) {
   const pdf = bytes.toString('latin1');
   assert.match(pdf, /^%PDF-/);
-  const stream = /\/Type \/EmbeddedFile[\s\S]*?stream\r?\n([\s\S]*?)\r?\nendstream/.exec(pdf)?.[1];
+  const embedded = pdf.slice(pdf.indexOf('/Type /EmbeddedFile'));
+  const stream = /\/Length (\d+)[\s\S]*?stream\r?\n/.exec(embedded);
   assert.ok(stream, 'Review PDF has its UTF-8 evidence attachment');
-  return inflateSync(Buffer.from(stream, 'latin1')).toString('utf8');
+  const start = stream.index + stream[0].length;
+  return inflateSync(Buffer.from(embedded.slice(start, start + Number(stream[1])), 'latin1')).toString('utf8');
 }
 
 test('two accounts cannot approve, read or export each other’s Email and SMS reviews', async t => {

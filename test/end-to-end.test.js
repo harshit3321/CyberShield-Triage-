@@ -9,9 +9,11 @@ function attachedEvidence(pdf, filename = 'review-evidence.txt') {
   assert.match(contents, /^%PDF-/);
   assert.match(contents, /\/Type \/EmbeddedFile/);
   assert.ok(contents.includes('/F (' + filename + ')'));
-  const stream = /\/Type \/EmbeddedFile[\s\S]*?stream\r?\n([\s\S]*?)\r?\nendstream/.exec(contents)?.[1];
+  const embedded = contents.slice(contents.indexOf('/Type /EmbeddedFile'));
+  const stream = /\/Length (\d+)[\s\S]*?stream\r?\n/.exec(embedded);
   assert.ok(stream, 'The PDF includes an evidence attachment');
-  return inflateSync(Buffer.from(stream, 'latin1')).toString('utf8');
+  const start = stream.index + stream[0].length;
+  return inflateSync(Buffer.from(embedded.slice(start, start + Number(stream[1])), 'latin1')).toString('utf8');
 }
 
 test('Email and SMS move from submission through mock draft and human approval to PDF evidence', async t => {
