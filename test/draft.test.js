@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createDraftGenerator } from '../src/draft.js';
+import { createDraftGenerator, createMockDraft } from '../src/draft.js';
 import { createApp } from '../src/server.js';
+
+test('mock draft cites distinct alerts when they corroborate high-priority signals', () => {
+  const draft = createMockDraft({ evidence: [
+    { id: 'ALT-1', signals: ['credential request', 'payment request', 'scheduled change matched'] },
+    { id: 'ALT-2', signals: ['credential request'] },
+    { id: 'ALT-3', signals: ['external sender'] },
+  ] });
+  assert.deepEqual(draft.rationale.map(fact => fact.alertId), ['ALT-1', 'ALT-2', 'ALT-1']);
+  assert.equal(draft.focusStep, 1);
+});
 
 function modelResponse(selection) {
   return Response.json({

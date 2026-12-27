@@ -30,10 +30,23 @@ export function createMockDraft(ticket) {
     if (/credential request|payment request|scheduled change/.test(fact.text)) return 1;
     return 2;
   };
-  return {
-    rationale: observations.sort((a, b) => priority(a) - priority(b)).slice(0, 3),
-    focusStep: 1,
-  };
+  const rationale = [];
+  for (const tier of [0, 1, 2]) {
+    const candidates = observations.filter(fact => priority(fact) === tier);
+    const representedAlerts = new Set(rationale.map(fact => fact.alertId));
+    for (const fact of candidates) {
+      if (rationale.length === 3) break;
+      if (!representedAlerts.has(fact.alertId)) {
+        rationale.push(fact);
+        representedAlerts.add(fact.alertId);
+      }
+    }
+    for (const fact of candidates) {
+      if (rationale.length === 3) break;
+      if (!rationale.includes(fact)) rationale.push(fact);
+    }
+  }
+  return { rationale, focusStep: 1 };
 }
 
 function parseSelection(response) {
