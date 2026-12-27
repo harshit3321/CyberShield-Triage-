@@ -69,6 +69,7 @@ function hasUnnegatedMatch(text, pattern) {
 }
 
 export function hasEmbeddedInstruction(alert) {
+  if (!alert || typeof alert !== 'object') return false;
   const copies = getDetectionCopies([alert.sender, alert.subject, alert.body]);
   return copies.some(copy => instructionMarkers.some(marker => hasUnnegatedMatch(copy, marker)));
 }
