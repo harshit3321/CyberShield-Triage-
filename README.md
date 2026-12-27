@@ -92,7 +92,7 @@ API clients may send an optional `Idempotency-Key` header on `POST /api/alerts`.
 
 Use search in **Incident queue** to match ticket or alert IDs, subjects, senders, classifications, and message text. Combine search with channel, priority, and status filters. **Review history → Download PDF** exports the signed-in workspace's decisions, including UTC review time, reviewer, reason when supplied, draft rationale, playbook, and full saved Email/SMS evidence. The export includes prior decisions for reset demo tickets. If an older decision has no recoverable message, the PDF says so.
 
-In **Review history**, filter by decision and an inclusive UTC date range before downloading. The PDF uses the same filters as the visible list and includes only matching decisions and their saved evidence. Clear the filters to return to the full history. The API validates calendar dates and rejects reversed ranges; an unfiltered export retains the original behavior.
+In **Review history**, filter by decision, an inclusive UTC date range, or an exact ticket ID before downloading. Copy the ticket ID from the incident queue to find every saved decision for that ticket, including repeated reviews of a demo ticket. The PDF uses the same filters as the visible list and labels the selection. Clear the filters to return to the full history.
 
 Each saved decision in **Review history** has its own **Decision receipt (PDF)**. Use it to share one decision with a judge. The receipt includes the recorded reviewer, UTC time, reason, and available draft and evidence. If you reset a sample and review it again, both decisions keep their own receipts.
 

@@ -29,6 +29,7 @@ test('UTC day filters validate dates and include both endpoints', () => {
   for (const query of [
     'from=2026-02-30', 'to=2026-12-27T00:00:00Z', 'decision=approved',
     'from=2026-12-28&to=2026-12-27', 'decision=approve&decision=reject', 'account=other',
+    'ticket=CY-1&ticket=CY-2', 'ticket=CY%2F1',
   ]) assert.equal(parseReviewFilters(new URLSearchParams(query)), null, query);
 });
 
@@ -57,15 +58,16 @@ test('filtered history and PDF include only the signed-in account’s matching d
     assert.equal(created.status, 201);
     const { selectedId } = await created.json();
     const drafted = await post(cookie, '/api/tickets/' + selectedId + '/draft', {});
-    const draft = (await drafted.json()).tickets.find(item => item.id === selectedId).draft;
+    const ticket = (await drafted.json()).tickets.find(item => item.id === selectedId);
     assert.equal((await post(cookie, '/api/tickets/' + selectedId + '/review',
-      { decision, note, draftId: draft.id })).status, 200);
+      { decision, note, draftId: ticket.draft.id })).status, 200);
+    return ticket.ticketId;
   };
-  await review(owner, { channel: 'email', sender: 'mail@example.invalid', subject: 'Filtered mail',
+  const ownerTicket = await review(owner, { channel: 'email', sender: 'mail@example.invalid', subject: 'Filtered mail',
     body: 'Owner approved email evidence.' }, 'approve', 'Known sender confirmed.');
   await review(owner, { channel: 'sms', sender: 'Delivery',
     body: 'Owner rejected SMS evidence.' }, 'reject', 'Unknown sender.');
-  await review(other, { channel: 'sms', sender: 'Other Desk',
+  const privateTicket = await review(other, { channel: 'sms', sender: 'Other Desk',
     body: 'Other account private evidence.' }, 'approve', 'Other account review.');
 
   const all = await get(owner, '/api/reviews');
@@ -90,6 +92,16 @@ test('filtered history and PDF include only the signed-in account’s matching d
   assert.ok(evidence.includes('Reason: Known sender confirmed.'));
   assert.doesNotMatch(evidence, /Owner rejected SMS evidence/);
   assert.doesNotMatch(evidence, /Other account private evidence/);
+
+  const byTicket = '?ticket=' + encodeURIComponent(' ' + ownerTicket.toLowerCase() + ' ');
+  const ticketRows = await (await get(owner, '/api/reviews' + byTicket)).json();
+  assert.deepEqual(ticketRows.reviews.map(row => row.ticketId), [ownerTicket]);
+  const ticketPdf = await get(owner, '/api/reviews/export.pdf' + byTicket);
+  const ticketEvidence = pdfEvidence(Buffer.from(await ticketPdf.arrayBuffer()));
+  assert.match(ticketEvidence, /Owner approved email evidence/);
+  assert.doesNotMatch(ticketEvidence, /Owner rejected SMS evidence/);
+  const privateQuery = '?ticket=' + encodeURIComponent(privateTicket);
+  assert.deepEqual(await (await get(owner, '/api/reviews' + privateQuery)).json(), { reviews: [] });
 
   for (const path of ['/api/reviews', '/api/reviews/export.pdf']) {
     assert.equal((await get(owner, path + '?from=2026-02-30')).status, 400);
@@ -131,6 +143,9 @@ test('a decision receipt keeps exactly one historical review after the same samp
   const second = await review('reject', 'Second review by the evening shift.');
   assert.equal(first.ticketId, second.ticketId);
   assert.notEqual(first.receiptId, second.receiptId);
+  const history = await fetch(origin + '/api/reviews?ticket=' + encodeURIComponent(sample.ticketId),
+    { headers: { Cookie: owner } });
+  assert.deepEqual((await history.json()).reviews.map(event => event.receiptId), [second.receiptId, first.receiptId]);
   const receipt = (cookie, id) => fetch(origin + '/api/reviews/' + id + '/receipt.pdf', { headers: { Cookie: cookie } });
   for (const [event, excluded] of [[first, second], [second, first]]) {
     const response = await receipt(owner, event.receiptId);

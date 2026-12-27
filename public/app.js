@@ -347,8 +347,9 @@ async function loadHistory() {
     return;
   }
   const query = new URLSearchParams();
-  for (const key of ['decision', 'from', 'to']) {
-    if (fields.get(key)) query.set(key, fields.get(key));
+  for (const key of ['decision', 'from', 'to', 'ticket']) {
+    const value = fields.get(key)?.trim();
+    if (value) query.set(key, value);
   }
   const suffix = query.size ? '?' + query.toString() : '';
   historyFeedback.textContent = t('Loading review history…');

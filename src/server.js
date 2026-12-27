@@ -231,7 +231,7 @@ export function createApp({ generateDraft = createDraftGenerator(), databasePath
     }
     if (reviewList || reviewExport) {
       const filters = parseReviewFilters(url.searchParams);
-      if (!filters) return reply(response, 400, { error: 'Choose a valid decision and UTC date range.' });
+      if (!filters) return reply(response, 400, { error: 'Choose a valid decision, UTC date range, and ticket ID.' });
       const reviews = store.reviews(account.id, {
         includeEvidence: reviewExport,
         matches: matchesReview(filters),
