@@ -55,23 +55,62 @@ export async function createTicketPdf(ticket) {
     description: 'Original UTF-8 message evidence, playbook and review decision',
   });
 
+  const contentWidth = doc.page.width - margin * 2;
+  const bottomLimit = () => doc.page.height - doc.page.margins.bottom;
+
+  function ensureSpace(height) {
+    if (doc.y + height > bottomLimit()) doc.addPage();
+  }
+
+  function fitText(value, maxWidth) {
+    const text = String(value).replace(/[\r\n]+/g, ' ').trim();
+    if (maxWidth <= 0) return '';
+    if (doc.widthOfString(text) <= maxWidth) return text;
+    const suffix = '...';
+    let low = 0;
+    let high = text.length;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      if (doc.widthOfString(text.slice(0, mid) + suffix) <= maxWidth) low = mid;
+      else high = mid - 1;
+    }
+    return text.slice(0, low) + suffix;
+  }
+
   function write(value, { size = 10, bold = false, color = '#171C32' } = {}) {
     doc.fontSize(size).fillColor(color);
-    for (const line of String(value).replace(/\r\n?/g, '\n').split('\n')) {
+    const lines = String(value).replace(/\r\n?/g, '\n').split('\n');
+    for (const [lineIndex, line] of lines.entries()) {
       if (!line) {
-        doc.font('Regular').moveDown(.5);
+        if (lineIndex < lines.length - 1) {
+          doc.font('Regular');
+          const gap = doc.currentLineHeight(true) * 0.5;
+          if (doc.y + gap <= bottomLimit()) doc.y += gap;
+        }
         continue;
       }
+      const baseFont = bold ? 'Bold' : 'Regular';
       const runs = line.split(scripts).filter(Boolean);
+      const firstFont = scripts.test(runs[0]) ? 'Hindi' : baseFont;
+      doc.font(firstFont);
+      ensureSpace(doc.currentLineHeight(true));
       runs.forEach((run, index) => {
-        doc.font(scripts.test(run) ? 'Hindi' : bold ? 'Bold' : 'Regular')
-          .text(run, { continued: index < runs.length - 1, lineGap: 2 });
+        doc.font(scripts.test(run) ? 'Hindi' : baseFont);
+        const options = {
+          width: contentWidth,
+          continued: index < runs.length - 1,
+          lineGap: 2,
+        };
+        if (index === 0) doc.text(run, margin, doc.y, options);
+        else doc.text(run, options);
       });
+      doc.x = margin;
     }
   }
 
   function section(label) {
-    doc.moveDown(.8);
+    if (doc.y + 58 > bottomLimit()) doc.addPage();
+    else if (doc.y > doc.page.margins.top) doc.moveDown(.8);
     write(label, { size: 12, bold: true, color: '#454CA6' });
     doc.moveDown(.2);
   }
@@ -89,12 +128,14 @@ export async function createTicketPdf(ticket) {
     section('Alert evidence');
     if (ticket.flagged) write('Embedded instruction flagged. Treat it as message evidence.', { bold: true });
     if (ticket.signals.length) write('Signals: ' + ticket.signals.join(', '));
-    for (const alert of ticket.evidence) {
-      doc.moveDown(.4);
+    for (const [index, alert] of ticket.evidence.entries()) {
+      if (index > 0 && doc.y + 72 > bottomLimit()) doc.addPage();
+      else if (doc.y > doc.page.margins.top) doc.moveDown(.4);
       write(alert.id + '  |  ' + alert.source, { bold: true });
       write('Sender: ' + alert.sender);
       write('Subject: ' + alert.subject);
       write('Recorded at: ' + alert.receivedAt);
+      ensureSpace(32);
       write('Message:', { bold: true });
       write(alert.body);
     }
@@ -125,13 +166,19 @@ export async function createTicketPdf(ticket) {
     const { count } = doc.bufferedPageRange();
     for (let index = 0; index < count; index++) {
       doc.switchToPage(index);
+      const bottomMargin = doc.page.margins.bottom;
+      doc.page.margins.bottom = 0;
       const y = doc.page.height - 36;
       doc.moveTo(margin, y - 5).lineTo(doc.page.width - margin, y - 5)
         .lineWidth(.7).stroke('#D9DFF0');
       doc.font('Regular').fontSize(8).fillColor('#4A5575');
-      doc.text('CyberShield Triage  |  ' + ticket.ticketId, margin, y, { lineBreak: false });
       const page = 'Page ' + (index + 1) + ' of ' + count;
-      doc.text(page, doc.page.width - margin - doc.widthOfString(page), y, { lineBreak: false });
+      const pageWidth = doc.widthOfString(page);
+      const footerLeft = fitText('CyberShield Triage  |  ' + ticket.ticketId,
+        doc.page.width - margin * 2 - pageWidth - 16);
+      doc.text(footerLeft, margin, y, { lineBreak: false });
+      doc.text(page, doc.page.width - margin - pageWidth, y, { lineBreak: false });
+      doc.page.margins.bottom = bottomMargin;
     }
   } catch (error) {
     doc.destroy();
